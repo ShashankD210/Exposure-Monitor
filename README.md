@@ -1,0 +1,170 @@
+# Exposure Monitor
+
+An OSINT watchlist for leaked credentials, exposed infrastructure, and domain/IP reputation. It ships as both a standalone HTML dashboard and a Python 3 CLI.
+
+It does **not** crawl the dark web directly (that needs Tor-routed infrastructure). Instead, it monitors the same underlying signal through legitimate APIs.
+
+## Components
+
+| File | Description |
+|------|-------------|
+| `exposure-monitor.html` | Self-contained HTML dashboard (open in any browser or serve via CLI) |
+| `exposure-monitor` | Python CLI for local/automated checks |
+| `exposure-monitor-README.md` | Detailed CLI documentation |
+| `README.md` | Project overview and quick reference |
+
+## Data sources
+
+| Source | Covers | Needs |
+|--------|--------|-------|
+| Have I Been Pwned | Email / domain breach lookups | Free-tier API key (domain search requires DNS verification) |
+| Shodan | Exposed hosts/services on a domain or IP | API key (paid search credits) |
+| VirusTotal | Domain / IP reputation (malicious/suspicious flags) | Free-tier API key |
+
+Without any keys configured, checks run in **demo mode** with clearly labeled sample findings.
+
+## Target types
+
+| Type | Example | Checks |
+|------|---------|--------|
+| `email` | `you@company.com` | HIBP breach lookup |
+| `domain` | `company.com` | HIBP domain search, Shodan host scan, VirusTotal domain lookup |
+| `url` | `https://example.com/page` | Extracts hostname, then runs domain checks |
+| `ip` | `1.1.1.1` | Shodan IP scan, VirusTotal IP lookup |
+
+## Quick start
+
+### HTML dashboard
+
+Open `exposure-monitor.html` in a browser, or serve it locally:
+
+```bash
+./exposure-monitor serve
+# Open http://127.0.0.1:8899
+```
+
+Add an email, domain, URL, or IP, enter optional API keys in the sidebar, and click **Run check**. Use **Download JSON** to export a single target's findings, or **Download Report** to export the full watchlist report as JSON.
+
+### CLI
+
+```bash
+chmod +x exposure-monitor
+./exposure-monitor --help
+
+# optional: put it on your PATH
+sudo cp exposure-monitor /usr/local/bin/
+
+# one-time: store API keys (kept in ~/.config/exposure-monitor/, mode 600)
+./exposure-monitor configure
+
+# build your watchlist
+./exposure-monitor add email you@company.com
+./exposure-monitor add domain company.com
+./exposure-monitor add url https://company.com/page
+./exposure-monitor add ip 1.1.1.1
+./exposure-monitor list
+
+# run checks
+./exposure-monitor check --all
+./exposure-monitor check you@company.com
+
+# review without re-checking
+./exposure-monitor report
+./exposure-monitor report --json > report.json
+
+# remove a target
+./exposure-monitor remove you@company.com
+```
+
+## Commands
+
+### `add <type> <value>`
+
+Add a target to the watchlist. Types: `email`, `domain`, `url`, `ip`.
+
+Prevents duplicates (case-insensitive for emails).
+
+### `remove <value>`
+
+Remove a target from the watchlist by value.
+
+### `list`
+
+Show all targets with their last-known status: unchecked, clear, or number of findings.
+
+### `check [value] [--all] [--exit-code]`
+
+Run a live or demo check:
+- `check <target>` — check a specific target
+- `check --all` — check every target on the watchlist
+- `--exit-code` — exit 1 if any high-severity finding is found (useful for cron/CI)
+
+### `report [--json]`
+
+Print the last known findings without re-checking:
+- `report` — human-readable text output
+- `report --json` — machine-readable JSON output
+
+### `configure`
+
+Interactively set API keys for HIBP, Shodan, and VirusTotal. Keys are stored in `~/.config/exposure-monitor/config.json` with mode 600.
+
+### `watch [--interval MINUTES]`
+
+Loop checks on all targets at the specified interval (default: 60 minutes). Runs in the foreground; pair with systemd/cron for production scheduling.
+
+### `serve [--port PORT]`
+
+Start a local web server to serve the dashboard and API. The server runs in the foreground until stopped with Ctrl+C or `serve-stop`.
+
+```bash
+./exposure-monitor serve
+# Open http://127.0.0.1:8899 in your browser
+```
+
+### `serve-stop`
+
+Stop the running dashboard server.
+
+```bash
+./exposure-monitor serve-stop
+```
+
+## Dashboard integration
+
+The dashboard and CLI share the same watchlist file (`~/.config/exposure-monitor/watchlist.json`). When served via `exposure-monitor serve`:
+
+- The dashboard loads targets from `GET /api/watchlist`
+- Adding/removing targets or running checks in the dashboard saves back via `POST /api/watchlist`
+- CLI commands read and write the same JSON file, so changes appear in both interfaces immediately
+
+When opened directly as a file (`exposure-monitor.html`), the dashboard runs in standalone mode with in-memory data.
+
+## Automation
+
+**Cron** — non-zero exit code on any high-severity finding:
+
+```cron
+0 8 * * * /usr/local/bin/exposure-monitor check --all --exit-code || mail -s "Exposure alert" you@company.com
+```
+
+**Foreground loop** (container / tmux):
+
+```bash
+./exposure-monitor watch --interval 120
+```
+
+**Dashboard server** (run in background or systemd):
+
+```bash
+./exposure-monitor serve --port 8899
+```
+
+**systemd timer** (recommended for production) — create a oneshot service running `exposure-monitor check --all --exit-code` and a `.timer` unit on your preferred schedule.
+
+## Suggested next steps
+
+- **Slack/webhook alerts**: pipe `report --json` into a script that posts when `severity == "high"`.
+- **Multiple recipients**: keep separate watchlists per team by pointing `XDG_CONFIG_HOME` at different directories.
+- **Commercial paste feeds**: if your org has access to Recorded Future, Flashpoint, or Intel 471, add a `check_*` function following the existing pattern.
+- **Rate limits**: HIBP's free tier is capped; Shodan search burns query credits per call — space out `--all` runs accordingly.

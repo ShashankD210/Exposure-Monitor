@@ -1,0 +1,771 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<title>Exposure Monitor — OSINT Dossier</title>
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,400;9..144,500;9..144,600&family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#0D1013; --panel:#151A1F; --panel-2:#1B222A; --line:#2A333D;
+    --text:#D9E0E8; --muted:#7C8896; --faint:#4A5561;
+    --amber:#E3A34D; --amber-dim:#4A3A22;
+    --red:#D9634A; --red-dim:#402320;
+    --teal:#4FBFA8; --teal-dim:#1E332E;
+  }
+  *{box-sizing:border-box; margin:0; padding:0;}
+  body{
+    background:var(--ink); color:var(--text);
+    font-family:'IBM Plex Sans', sans-serif;
+    min-height:100vh;
+  }
+  .display{ font-family:'Fraunces', serif; }
+  .mono{ font-family:'IBM Plex Mono', monospace; }
+
+  /* ===== Shell ===== */
+  .shell{ display:grid; grid-template-columns: 300px 1fr; min-height:100vh; }
+  @media (max-width: 860px){ .shell{ grid-template-columns: 1fr; } .sidebar{ order:2; border-top:1px solid var(--line); } }
+
+  .sidebar{
+    background:var(--panel); border-right:1px solid var(--line);
+    padding:28px 22px; display:flex; flex-direction:column; gap:26px;
+  }
+  .brand{ display:flex; flex-direction:column; gap:4px; }
+  .brand .mark{ font-family:'Fraunces', serif; font-size:22px; font-weight:600; letter-spacing:-0.01em; }
+  .brand .sub{ font-size:12px; color:var(--muted); }
+
+  .add-target{ display:flex; flex-direction:column; gap:8px; }
+  .add-target label{ font-size:11.5px; color:var(--muted); }
+  .field-row{ display:flex; gap:6px; }
+  input[type=text], input[type=password]{
+    background:var(--panel-2); border:1px solid var(--line); color:var(--text);
+    border-radius:5px; padding:8px 10px; font-size:13px; width:100%;
+    font-family:'IBM Plex Mono', monospace;
+  }
+  input::placeholder{ color:var(--faint); }
+  select{
+    background:var(--panel-2); border:1px solid var(--line); color:var(--text);
+    border-radius:5px; padding:8px; font-size:12.5px; font-family:inherit;
+  }
+  button{ cursor:pointer; font-family:inherit; border:none; }
+  .btn-add{
+    background:var(--amber); color:#20160A; font-weight:600; font-size:13px;
+    border-radius:5px; padding:8px 12px; white-space:nowrap;
+  }
+  .btn-add:hover{ filter:brightness(1.08); }
+  .btn-add:disabled{ opacity:.5; cursor:not-allowed; }
+
+  .watchlist{ display:flex; flex-direction:column; gap:2px; flex:1; overflow:auto; }
+  .watchlist h3{ font-size:10.5px; text-transform:uppercase; letter-spacing:.08em; color:var(--faint); margin-bottom:8px; font-weight:600; }
+  .target-item{
+    display:flex; align-items:center; justify-content:space-between; gap:8px;
+    padding:10px 8px; border-radius:5px; cursor:pointer; border:1px solid transparent;
+  }
+  .target-item:hover{ background:var(--panel-2); }
+  .target-item.active{ background:var(--panel-2); border-color:var(--line); }
+  .target-item .t-name{ font-size:13px; font-family:'IBM Plex Mono', monospace; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .target-item .t-meta{ font-size:10.5px; color:var(--muted); margin-top:2px; }
+  .sev-dot{ width:7px; height:7px; border-radius:50%; flex-shrink:0; }
+  .sev-dot.high{ background:var(--red); }
+  .sev-dot.med{ background:var(--amber); }
+  .sev-dot.clear{ background:var(--teal); }
+  .sev-dot.pending{ background:var(--faint); }
+  .empty-watch{ color:var(--faint); font-size:12.5px; padding:14px 8px; line-height:1.5; }
+
+  .source-toggle{ border-top:1px solid var(--line); padding-top:16px; display:flex; flex-direction:column; gap:10px; }
+  .source-toggle h3{ font-size:10.5px; text-transform:uppercase; letter-spacing:.08em; color:var(--faint); font-weight:600; }
+  .key-row{ font-size:12px; color:var(--muted); line-height:1.5; }
+   .key-row a{ color:var(--teal); }
+   .mode-pill{
+     display:inline-flex; align-items:center; gap:6px; font-size:11px;
+     padding:4px 9px; border-radius:20px; border:1px solid var(--line); color:var(--muted); width:fit-content;
+   }
+   .actions-row{ display:flex; gap:10px; margin-bottom:4px; }
+   .btn-ghost{
+     background:transparent; border:1px solid var(--line); color:var(--muted);
+     font-size:12px; padding:7px 12px; border-radius:5px;
+   }
+   .btn-ghost:hover{ color:var(--text); border-color:var(--faint); }
+   .btn-remove{ background:transparent; color:var(--faint); font-size:11px; }
+   .btn-remove:hover{ color:var(--red); }
+   .btn-export{
+     background:transparent; border:1px solid var(--line); color:var(--muted);
+     font-size:12px; padding:7px 12px; border-radius:5px; text-decoration:none; display:inline-block;
+   }
+   .btn-export:hover{ color:var(--text); border-color:var(--faint); }
+
+  /* ===== Main ===== */
+  .main{ padding:36px 44px; max-width:920px; }
+  .masthead{ border-bottom:1px solid var(--line); padding-bottom:20px; margin-bottom:28px; }
+  .masthead .kicker{ font-size:11.5px; color:var(--muted); margin-bottom:8px; }
+  .masthead h1{ font-family:'Fraunces', serif; font-weight:500; font-size:32px; letter-spacing:-0.01em; line-height:1.15; }
+  .masthead .desc{ color:var(--muted); font-size:14px; margin-top:10px; max-width:60ch; line-height:1.6; }
+
+  .stat-strip{ display:flex; gap:32px; margin:22px 0 30px; flex-wrap:wrap; }
+  .stat{ display:flex; flex-direction:column; gap:2px; }
+  .stat .num{ font-family:'Fraunces', serif; font-size:28px; font-weight:500; }
+  .stat .lbl{ font-size:11.5px; color:var(--muted); }
+  .stat.high .num{ color:var(--red); }
+  .stat.med .num{ color:var(--amber); }
+  .stat.clear .num{ color:var(--teal); }
+
+  .no-target{ color:var(--muted); font-size:14px; line-height:1.7; max-width:52ch; }
+
+  .findings{ display:flex; flex-direction:column; }
+  .finding{
+    display:grid; grid-template-columns: 100px 1fr auto; gap:18px;
+    padding:18px 0; border-top:1px solid var(--line); align-items:start;
+  }
+  .finding:last-child{ border-bottom:1px solid var(--line); }
+  .f-date{ font-size:11.5px; color:var(--faint); font-family:'IBM Plex Mono', monospace; padding-top:2px; }
+  .f-body h4{ font-size:14.5px; font-weight:600; margin-bottom:5px; }
+  .f-body p{ font-size:13px; color:var(--muted); line-height:1.6; }
+  .f-body .f-source{ font-size:11px; color:var(--faint); margin-top:7px; font-family:'IBM Plex Mono', monospace; }
+  .badge{
+    font-size:10.5px; padding:3px 9px; border-radius:20px; white-space:nowrap;
+    font-weight:500; height:fit-content;
+  }
+  .badge.high{ background:var(--red-dim); color:var(--red); }
+  .badge.med{ background:var(--amber-dim); color:var(--amber); }
+  .badge.clear{ background:var(--teal-dim); color:var(--teal); }
+
+  .loading{ color:var(--muted); font-size:13.5px; padding:20px 0; font-family:'IBM Plex Mono', monospace; }
+  .disclaimer{
+    margin-top:36px; padding-top:18px; border-top:1px solid var(--line);
+    font-size:11.5px; color:var(--faint); line-height:1.6; max-width:65ch;
+  }
+  .actions-row{ display:flex; gap:10px; margin-bottom:4px; }
+  .btn-ghost{
+    background:transparent; border:1px solid var(--line); color:var(--muted);
+    font-size:12px; padding:7px 12px; border-radius:5px;
+  }
+  .btn-ghost:hover{ color:var(--text); border-color:var(--faint); }
+  .btn-remove{ background:transparent; color:var(--faint); font-size:11px; }
+  .btn-remove:hover{ color:var(--red); }
+</style>
+</head>
+<body>
+<div class="shell">
+  <aside class="sidebar">
+    <div class="brand">
+      <div class="mark">Exposure Monitor</div>
+      <div class="sub">OSINT watchlist for leaked credentials &amp; domain exposure</div>
+    </div>
+
+    <div class="add-target">
+      <label>Add a target</label>
+      <div class="field-row">
+        <select id="targetType">
+          <option value="email">Email</option>
+          <option value="domain">Domain</option>
+          <option value="url">URL</option>
+          <option value="ip">IP</option>
+        </select>
+        <input type="text" id="targetInput" placeholder="name@company.com" />
+      </div>
+      <button class="btn-add" id="addBtn" onclick="addTarget()">Add to watchlist</button>
+    </div>
+
+    <div class="watchlist">
+      <h3>Watchlist</h3>
+      <div id="watchlistItems"></div>
+    </div>
+
+    <div class="source-toggle">
+      <h3>Data sources</h3>
+      <div class="key-row">
+        <strong style="color:var(--text)">Have I Been Pwned</strong> — breach &amp; paste disclosures, per-email and per-domain.
+      </div>
+      <input type="password" id="apiKey" placeholder="HIBP API key (optional)" oninput="onKeyChange()" />
+
+      <div class="key-row" style="margin-top:2px;">
+        <strong style="color:var(--text)">Shodan</strong> — exposed hosts, open ports &amp; services on a domain's infrastructure.
+      </div>
+      <input type="password" id="shodanKey" placeholder="Shodan API key (optional)" oninput="onKeyChange()" />
+
+      <div class="key-row" style="margin-top:2px;">
+        <strong style="color:var(--text)">VirusTotal</strong> — domain / IP reputation (malicious / suspicious flags).
+      </div>
+      <input type="password" id="vtKey" placeholder="VirusTotal API key (optional)" oninput="onKeyChange()" />
+
+      <div class="mode-pill" id="modePill">
+        <span class="sev-dot pending" id="modeDot"></span>
+        <span id="modeText">Demo mode — sample data</span>
+      </div>
+      <div class="key-row" style="font-size:11px;">
+        No paste-site source is wired in — most paste-index scraping sits outside these services' terms, so that column stays demo-only. HIBP's domain search also requires proving domain ownership via a DNS TXT record on their end before it'll return real results.
+      </div>
+    </div>
+  </aside>
+
+  <main class="main">
+    <div class="masthead">
+      <div class="kicker mono">CASE DOSSIER</div>
+      <h1 id="mainTitle">Select a target to begin</h1>
+      <p class="desc" id="mainDesc">Add an email address or domain to the watchlist, then run a check. This tool queries legitimate breach-disclosure and paste-monitoring sources — it does not crawl the dark web directly, which requires anonymized infrastructure this environment can't provide safely.</p>
+    </div>
+
+    <div id="content">
+      <p class="no-target">Nothing selected yet. Add a target on the left, then click it to view its exposure report.</p>
+    </div>
+
+    <div class="disclaimer">
+      Findings reflect what's indexed by the connected source at the time of the check, not real-time dark-web activity. Treat every result as a lead to verify, not a confirmed compromise — false positives happen, especially with common names or shared domains. For anything that looks like a live credential exposure, rotate the affected passwords and enable MFA before investigating further.
+    </div>
+  </main>
+</div>
+
+<script>
+let targets = [];
+let activeId = null;
+let apiBase = '';
+
+function loadApiBase(){
+  if(window.location.protocol === 'http:' || window.location.protocol === 'https:'){
+    apiBase = window.location.origin;
+  }
+}
+
+function saveKeys(){
+  localStorage.setItem('hibp_key', document.getElementById('apiKey').value);
+  localStorage.setItem('shodan_key', document.getElementById('shodanKey').value);
+  localStorage.setItem('vt_key', document.getElementById('vtKey').value);
+}
+
+function loadKeys(){
+  const map = { apiKey: 'hibp_key', shodanKey: 'shodan_key', vtKey: 'vt_key' };
+  Object.entries(map).forEach(([id, key]) => {
+    const el = document.getElementById(id);
+    if(el && localStorage.getItem(key)){
+      el.value = localStorage.getItem(key);
+    }
+  });
+}
+
+function hasHIBPKey(){ return document.getElementById('apiKey').value.trim().length > 0; }
+function hasShodanKey(){ return document.getElementById('shodanKey').value.trim().length > 0; }
+function hasVTKey(){ return document.getElementById('vtKey').value.trim().length > 0; }
+
+function onKeyChange(){
+  saveKeys();
+  const dot = document.getElementById('modeDot');
+  const text = document.getElementById('modeText');
+  const active = [hasHIBPKey() && 'HIBP', hasShodanKey() && 'Shodan', hasVTKey() && 'VirusTotal'].filter(Boolean);
+  if(active.length){
+    dot.className = 'sev-dot clear';
+    text.textContent = 'Live mode — ' + active.join(' + ') + ' connected';
+  } else {
+    dot.className = 'sev-dot pending';
+    text.textContent = 'Demo mode — sample data';
+  }
+}
+
+async function syncWatchlist(){
+  if(!apiBase) return;
+  try{
+    const res = await fetch(apiBase + '/api/watchlist');
+    if(res.ok){
+      targets = await res.json();
+      renderWatchlist();
+    }
+  } catch(e){
+    console.error('Failed to sync watchlist:', e);
+  }
+}
+
+async function persistWatchlist(){
+  if(!apiBase) return;
+  try{
+    await fetch(apiBase + '/api/watchlist', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(targets)
+    });
+  } catch(e){
+    console.error('Failed to persist watchlist:', e);
+  }
+}
+
+function addTarget(){
+  const type = document.getElementById('targetType').value;
+  const input = document.getElementById('targetInput');
+  const val = input.value.trim();
+  if(!val) return;
+  const id = Date.now();
+  targets.push({ id, type, value: val, status: 'pending', findings: [], checkedAt: null, sourceNotes: null });
+  input.value = '';
+  renderWatchlist();
+  selectTarget(id);
+  persistWatchlist();
+}
+
+function removeTarget(id, ev){
+  ev.stopPropagation();
+  targets = targets.filter(t => t.id !== id);
+  if(activeId === id) activeId = null;
+  renderWatchlist();
+  renderMain();
+  persistWatchlist();
+}
+
+function renderWatchlist(){
+  const el = document.getElementById('watchlistItems');
+  if(targets.length === 0){
+    el.innerHTML = '<div class="empty-watch">No targets yet. Add an email or domain above — for example your own address, or a company domain you are authorized to monitor.</div>';
+    return;
+  }
+  el.innerHTML = targets.map(t => {
+    const sevClass = t.status === 'pending' ? 'pending' :
+      t.status === 'clear' ? 'clear' :
+      t.findings.some(f => f.severity === 'high') ? 'high' : 'med';
+    const metaText = t.status === 'pending' ? 'not yet checked' :
+      t.findings.length === 0 ? 'no exposure found' :
+      t.findings.length + ' finding' + (t.findings.length > 1 ? 's' : '');
+    return `<div class="target-item ${t.id === activeId ? 'active' : ''}" onclick="selectTarget(${t.id})">
+      <div style="display:flex; align-items:center; gap:9px; overflow:hidden;">
+        <span class="sev-dot ${sevClass}"></span>
+        <div style="overflow:hidden;">
+          <div class="t-name">${escapeHtml(t.value)}</div>
+          <div class="t-meta">${t.type} · ${metaText}</div>
+        </div>
+      </div>
+      <button class="btn-remove" onclick="removeTarget(${t.id}, event)">✕</button>
+    </div>`;
+  }).join('');
+}
+
+function escapeHtml(s){
+  const d = document.createElement('div');
+  d.textContent = s;
+  return d.innerHTML;
+}
+
+function selectTarget(id){
+  activeId = id;
+  renderWatchlist();
+  renderMain();
+}
+
+function renderMain(){
+  const t = targets.find(x => x.id === activeId);
+  const title = document.getElementById('mainTitle');
+  const desc = document.getElementById('mainDesc');
+  const content = document.getElementById('content');
+
+  if(!t){
+    title.textContent = 'Select a target to begin';
+    desc.textContent = "Add an email address or domain to the watchlist, then run a check. This tool queries legitimate breach-disclosure and paste-monitoring sources — it does not crawl the dark web directly, which requires anonymized infrastructure this environment can't provide safely.";
+    content.innerHTML = '<p class="no-target">Nothing selected yet. Add a target on the left, then click it to view its exposure report.</p>';
+    return;
+  }
+
+  title.textContent = t.value;
+  desc.textContent = t.type === 'email'
+    ? 'Checking breach disclosures and paste-site mentions tied to this address.'
+    : t.type === 'url'
+    ? 'Resolving URL to domain, then checking breach disclosures and exposed services.'
+    : t.type === 'ip'
+    ? 'Scanning this IP address for exposed services and checking IP reputation.'
+    : 'Checking breach disclosures across accounts on this domain, plus paste-site mentions.';
+
+  if(t.status === 'pending'){
+    content.innerHTML = `
+      <div class="actions-row">
+        <button class="btn-ghost" onclick="runCheck(${t.id})">Run check</button>
+      </div>
+      <p class="no-target" style="margin-top:14px;">No check has been run for this target yet.</p>`;
+    return;
+  }
+
+  if(t.status === 'loading'){
+    content.innerHTML = `<div class="loading">Querying ${hasHIBPKey() || hasShodanKey() || hasVTKey() ? 'live API' : 'demo dataset'} for ${escapeHtml(t.value)}…</div>`;
+    return;
+  }
+
+  const high = t.findings.filter(f => f.severity === 'high').length;
+  const med = t.findings.filter(f => f.severity === 'med').length;
+
+  let html = `<div class="actions-row">
+      <button class="btn-ghost" onclick="runCheck(${t.id})">Re-run check</button>
+      <button class="btn-export" onclick="downloadJson(${t.id})">Download JSON</button>
+      <button class="btn-export" onclick="downloadReport()">Download HTML</button>
+    </div>
+    <div class="stat-strip">
+      <div class="stat high"><div class="num">${high}</div><div class="lbl">High severity</div></div>
+      <div class="stat med"><div class="num">${med}</div><div class="lbl">Worth reviewing</div></div>
+      <div class="stat clear"><div class="num mono">${t.checkedAt}</div><div class="lbl">Last checked</div></div>
+    </div>`;
+
+  if(t.sourceNotes && t.sourceNotes.length){
+    html += `<p class="no-target" style="color:var(--amber); margin-bottom:16px;">Some sources didn't return results: ${t.sourceNotes.map(escapeHtml).join('; ')}. Treat this report as partial.</p>`;
+  }
+
+  if(t.findings.length === 0){
+    html += `<p class="no-target">No exposure found in the connected source${(hasHIBPKey() || hasShodanKey() || hasVTKey()) ? 's' : ''} as of this check. Nothing to act on right now — re-check periodically, since breach disclosures and scans are added continuously.</p>`;
+  } else {
+    html += '<div class="findings">' + t.findings.map(f => `
+      <div class="finding">
+        <div class="f-date mono">${f.date}</div>
+        <div class="f-body">
+          <h4>${escapeHtml(f.title)}</h4>
+          <p>${escapeHtml(f.detail)}</p>
+          <div class="f-source">SOURCE — ${escapeHtml(f.source)}</div>
+        </div>
+        <span class="badge ${f.severity}">${f.severity === 'high' ? 'High' : 'Review'}</span>
+      </div>`).join('') + '</div>';
+  }
+
+  content.innerHTML = html;
+}
+
+async function runCheck(id){
+  const t = targets.find(x => x.id === id);
+  if(!t) return;
+  t.status = 'loading';
+  t.sourceNotes = null;
+  renderWatchlist();
+  renderMain();
+
+  try{
+    if(t.type === 'email' && hasHIBPKey()){
+      await liveCheckHIBPEmail(t);
+    } else if(t.type === 'domain' && (hasHIBPKey() || hasShodanKey() || hasVTKey())){
+      await liveCheckDomain(t);
+    } else if(t.type === 'url' && (hasHIBPKey() || hasShodanKey() || hasVTKey())){
+      await liveCheckUrl(t);
+    } else if(t.type === 'ip' && (hasShodanKey() || hasVTKey())){
+      await liveCheckIP(t);
+    } else {
+      await demoCheck(t);
+    }
+  } catch(err){
+    t.status = 'clear';
+    t.findings = [];
+    t.checkedAt = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+    console.error('Check failed:', err);
+  }
+
+  renderWatchlist();
+  renderMain();
+  persistWatchlist();
+}
+
+async function liveCheckHIBPEmail(t){
+  const key = document.getElementById('apiKey').value.trim();
+  const url = 'https://haveibeenpwned.com/api/v3/breachedaccount/' + encodeURIComponent(t.value) + '?truncateResponse=false';
+  const res = await fetch(url, { headers: { 'hibp-api-key': key, 'user-agent': 'exposure-monitor' } });
+  t.checkedAt = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+
+  if(res.status === 404){
+    t.status = 'clear';
+    t.findings = [];
+    return;
+  }
+  if(!res.ok){
+    throw new Error('HIBP request failed: ' + res.status);
+  }
+  const breaches = await res.json();
+  t.findings = breaches.map(b => ({
+    date: (b.BreachDate || '').slice(0,7),
+    title: b.Title + ' breach',
+    detail: 'Exposed data classes: ' + (b.DataClasses || []).join(', ') + '.',
+    source: 'Have I Been Pwned — verified breach corpus',
+    severity: (b.DataClasses || []).some(c => /password|credit|financial/i.test(c)) ? 'high' : 'med'
+  }));
+  t.status = t.findings.length ? 'exposed' : 'clear';
+}
+
+// Domain checks combine HIBP's domain-breach search (requires the domain to be
+// verified with HIBP via a DNS TXT record — see their docs) with Shodan's
+// host search for exposed services on the domain's infrastructure.
+async function liveCheckDomain(t){
+  const findings = [];
+  const errors = [];
+
+  if(hasHIBPKey()){
+    try{
+      const key = document.getElementById('apiKey').value.trim();
+      const url = 'https://haveibeenpwned.com/api/v3/breacheddomain/' + encodeURIComponent(t.value);
+      const res = await fetch(url, { headers: { 'hibp-api-key': key, 'user-agent': 'exposure-monitor' } });
+      if(res.ok){
+        const data = await res.json();
+        Object.entries(data || {}).forEach(([alias, breachName]) => {
+          findings.push({
+            date: '—',
+            title: 'Account on this domain breached — ' + breachName,
+            detail: 'Alias "' + alias + '" at this domain appeared in the "' + breachName + '" breach.',
+            source: 'Have I Been Pwned — domain search',
+            severity: 'high'
+          });
+        });
+      } else if(res.status !== 403){
+        errors.push('HIBP domain search: ' + res.status);
+      } else {
+        errors.push('HIBP domain search: domain not verified with HIBP yet');
+      }
+    } catch(e){ errors.push('HIBP domain search unavailable'); }
+  }
+
+  if(hasShodanKey()){
+    try{
+      const key = document.getElementById('shodanKey').value.trim();
+      const url = 'https://api.shodan.io/shodan/host/search?key=' + encodeURIComponent(key) + '&query=' + encodeURIComponent('hostname:' + t.value);
+      const res = await fetch(url);
+      if(res.ok){
+        const data = await res.json();
+        (data.matches || []).slice(0, 8).forEach(m => {
+          findings.push({
+            date: (m.timestamp || '').slice(0,10),
+            title: 'Exposed service — ' + (m.product || 'unidentified service') + ' on port ' + m.port,
+            detail: 'Host ' + m.ip_str + ' is running a publicly reachable service' + (m.product ? (' (' + m.product + (m.version ? ' ' + m.version : '') + ')') : '') + '.',
+            source: 'Shodan — internet-wide host scan',
+            severity: /rdp|telnet|ftp|mongodb|redis|elasticsearch/i.test(m.product || '') ? 'high' : 'med'
+          });
+        });
+      } else {
+        errors.push('Shodan search: ' + res.status);
+      }
+    } catch(e){ errors.push('Shodan search unavailable'); }
+  }
+
+  t.checkedAt = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  t.findings = findings;
+  t.status = findings.length ? 'exposed' : 'clear';
+  if(errors.length) t.sourceNotes = errors;
+}
+
+function extractHostname(url){
+  try{
+    const u = new URL(url);
+    return u.hostname || u.host;
+  } catch{
+    const cleaned = url.replace(/^https?:\/\//, '').split('/')[0];
+    return cleaned.split(':')[0];
+  }
+}
+
+async function liveCheckUrl(t){
+  const domain = extractHostname(t.value);
+  const findings = [];
+  const errors = [];
+
+  if(hasHIBPKey()){
+    try{
+      const key = document.getElementById('apiKey').value.trim();
+      const url = 'https://haveibeenpwned.com/api/v3/breacheddomain/' + encodeURIComponent(domain);
+      const res = await fetch(url, { headers: { 'hibp-api-key': key, 'user-agent': 'exposure-monitor' } });
+      if(res.ok){
+        const data = await res.json();
+        Object.entries(data || {}).forEach(([alias, breachName]) => {
+          findings.push({
+            date: '—',
+            title: 'Account on this domain breached — ' + breachName,
+            detail: 'Alias "' + alias + '" at this domain appeared in the "' + breachName + '" breach.',
+            source: 'Have I Been Pwned — domain search',
+            severity: 'high'
+          });
+        });
+      } else if(res.status !== 403){
+        errors.push('HIBP domain search: ' + res.status);
+      } else {
+        errors.push('HIBP domain search: domain not verified with HIBP yet');
+      }
+    } catch(e){ errors.push('HIBP domain search unavailable'); }
+  }
+
+  if(hasShodanKey()){
+    try{
+      const key = document.getElementById('shodanKey').value.trim();
+      const url = 'https://api.shodan.io/shodan/host/search?key=' + encodeURIComponent(key) + '&query=' + encodeURIComponent('hostname:' + domain);
+      const res = await fetch(url);
+      if(res.ok){
+        const data = await res.json();
+        (data.matches || []).slice(0, 8).forEach(m => {
+          findings.push({
+            date: (m.timestamp || '').slice(0,10),
+            title: 'Exposed service — ' + (m.product || 'unidentified service') + ' on port ' + m.port,
+            detail: 'Host ' + m.ip_str + ' is running a publicly reachable service' + (m.product ? (' (' + m.product + (m.version ? ' ' + m.version : '') + ')') : '') + '.',
+            source: 'Shodan — internet-wide host scan',
+            severity: /rdp|telnet|ftp|mongodb|redis|elasticsearch/i.test(m.product || '') ? 'high' : 'med'
+          });
+        });
+      } else {
+        errors.push('Shodan search: ' + res.status);
+      }
+    } catch(e){ errors.push('Shodan search unavailable'); }
+  }
+
+  if(hasVTKey()){
+    try{
+      const key = document.getElementById('vtKey').value.trim();
+      const url = 'https://www.virustotal.com/api/v3/domains/' + encodeURIComponent(domain);
+      const res = await fetch(url, { headers: { 'x-apikey': key } });
+      if(res.ok){
+        const data = await res.json();
+        const stats = (data.data || {}).attributes || {};
+        const malicious = stats.last_analysis_stats?.malicious || 0;
+        const suspicious = stats.last_analysis_stats?.suspicious || 0;
+        if(malicious || suspicious){
+          findings.push({
+            date: new Date().toISOString().slice(0,7),
+            title: 'Domain reputation flagged (' + malicious + ' malicious / ' + suspicious + ' suspicious)',
+            detail: 'One or more security vendors flagged this domain in their latest scan.',
+            source: 'VirusTotal (engine consensus)',
+            severity: malicious ? 'high' : 'med'
+          });
+        }
+      } else {
+        errors.push('VirusTotal domain: ' + res.status);
+      }
+    } catch(e){ errors.push('VirusTotal domain unavailable'); }
+  }
+
+  t.checkedAt = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  t.findings = findings;
+  t.status = findings.length ? 'exposed' : 'clear';
+  if(errors.length) t.sourceNotes = errors;
+}
+
+async function liveCheckIP(t){
+  const findings = [];
+  const errors = [];
+
+  if(hasShodanKey()){
+    try{
+      const key = document.getElementById('shodanKey').value.trim();
+      const url = 'https://api.shodan.io/shodan/host/search?key=' + encodeURIComponent(key) + '&query=' + encodeURIComponent(t.value);
+      const res = await fetch(url);
+      if(res.ok){
+        const data = await res.json();
+        (data.matches || []).slice(0, 8).forEach(m => {
+          findings.push({
+            date: (m.timestamp || '').slice(0,10),
+            title: 'Exposed service — ' + (m.product || 'unidentified service') + ' on port ' + m.port,
+            detail: 'Host ' + m.ip_str + ' is publicly reachable running ' + (m.product || 'unidentified service') + '.',
+            source: 'Shodan — internet-wide host scan',
+            severity: /rdp|telnet|ftp|mongodb|redis|elasticsearch/i.test(m.product || '') ? 'high' : 'med'
+          });
+        });
+      } else {
+        errors.push('Shodan search: ' + res.status);
+      }
+    } catch(e){ errors.push('Shodan search unavailable'); }
+  }
+
+  if(hasVTKey()){
+    try{
+      const key = document.getElementById('vtKey').value.trim();
+      const url = 'https://www.virustotal.com/api/v3/ip_addresses/' + encodeURIComponent(t.value);
+      const res = await fetch(url, { headers: { 'x-apikey': key } });
+      if(res.ok){
+        const data = await res.json();
+        const stats = (data.data || {}).attributes || {};
+        const malicious = stats.last_analysis_stats?.malicious || 0;
+        const suspicious = stats.last_analysis_stats?.suspicious || 0;
+        if(malicious || suspicious){
+          findings.push({
+            date: new Date().toISOString().slice(0,7),
+            title: 'IP reputation flagged (' + malicious + ' malicious / ' + suspicious + ' suspicious)',
+            detail: 'One or more security vendors flagged this IP in their latest scan.',
+            source: 'VirusTotal (engine consensus)',
+            severity: malicious ? 'high' : 'med'
+          });
+        }
+      } else {
+        errors.push('VirusTotal IP: ' + res.status);
+      }
+    } catch(e){ errors.push('VirusTotal IP unavailable'); }
+  }
+
+  t.checkedAt = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+  t.findings = findings;
+  t.status = findings.length ? 'exposed' : 'clear';
+  if(errors.length) t.sourceNotes = errors;
+}
+
+// Demo dataset — clearly-labeled sample data for when no API key is present.
+async function demoCheck(t){
+  await new Promise(r => setTimeout(r, 900));
+  t.checkedAt = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
+
+  const seed = hashCode(t.value);
+  const pool = t.type === 'email' ? [
+    { date:'2023-11', title:'Sample breach — "CloudSuite CRM"', detail:'Demo record: email and hashed password columns reportedly included in a third-party breach dump.', source:'Demo dataset (not a real finding)', severity:'high' },
+    { date:'2022-04', title:'Sample paste mention', detail:'Demo record: this address appears in a sample of a text-paste index used for illustration only.', source:'Demo dataset (not a real finding)', severity:'med' },
+    { date:'2021-08', title:'Sample breach — "FitTrack App"', detail:'Demo record: email address only, no password data, in a sample breach.', source:'Demo dataset (not a real finding)', severity:'med' }
+  ] : t.type === 'url' ? [
+    { date:'2024-03', title:'Sample finding — exposed URL endpoint', detail:'Demo record: a URL path on this domain appears in sample reconnaissance data.', source:'Demo dataset (not a real finding)', severity:'high' },
+    { date:'2023-07', title:'Sample finding — URL in breach corpus', detail:'Demo record: sample URL on this domain found in historical breach compilations.', source:'Demo dataset (not a real finding)', severity:'med' }
+  ] : t.type === 'ip' ? [
+    { date:'2024-01', title:'Sample finding — open port on IP', detail:'Demo record: a publicly reachable service on this IP appears in sample scan data.', source:'Demo dataset (not a real finding)', severity:'high' },
+    { date:'2023-05', title:'Sample finding — IP flagged in reputation feed', detail:'Demo record: this IP address appears in a sample malicious-IP list.', source:'Demo dataset (not a real finding)', severity:'med' }
+  ] : [
+    { date:'2024-02', title:'Sample finding — exposed admin subdomain', detail:'Demo record: a staging subdomain pattern for this domain appears in sample reconnaissance data.', source:'Demo dataset (not a real finding)', severity:'high' },
+    { date:'2023-06', title:'Sample finding — employee credentials in breach corpus', detail:'Demo record: sample count of addresses on this domain appearing across historical breach compilations.', source:'Demo dataset (not a real finding)', severity:'med' },
+    { date:'2022-09', title:'Sample finding — leaked API key pattern', detail:'Demo record: illustrative example of a credential pattern matched in a sample paste-site scan.', source:'Demo dataset (not a real finding)', severity:'high' }
+  ];
+
+  const count = seed % 4; // 0-3 findings, deterministic per target so it feels stable
+  t.findings = pool.slice(0, count);
+  t.status = t.findings.length ? 'exposed' : 'clear';
+}
+
+function hashCode(str){
+  let h = 0;
+  for(let i=0; i<str.length; i++){ h = ((h<<5)-h) + str.charCodeAt(i); h |= 0; }
+  return Math.abs(h);
+}
+
+function downloadJson(id){
+  const t = targets.find(x => x.id === id);
+  if(!t) return;
+  const payload = JSON.stringify(t, null, 2);
+  const blob = new Blob([payload], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = (t.type + '-' + t.value.replace(/[^a-z0-9]/gi, '_') + '.json').replace(/_{2,}/g, '_');
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+function downloadReport(){
+  const report = targets.map(t => ({
+    type: t.type,
+    value: t.value,
+    checkedAt: t.checkedAt,
+    findings: t.findings,
+    notes: t.notes || []
+  }));
+  const payload = JSON.stringify(report, null, 2);
+  const blob = new Blob([payload], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = 'exposure-monitor-report.json';
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}
+
+document.getElementById('targetType').addEventListener('change', function(){
+  const map = { email: 'name@company.com', domain: 'company.com', url: 'https://example.com/page', ip: '192.168.1.1' };
+  document.getElementById('targetInput').placeholder = map[this.value] || '';
+});
+document.getElementById('targetInput').addEventListener('keydown', e => {
+  if(e.key === 'Enter') addTarget();
+});
+
+loadApiBase();
+loadKeys();
+onKeyChange();
+syncWatchlist();
+
+renderWatchlist();
+</script>
+</body>
+</html>

@@ -1,0 +1,665 @@
+#!/usr/bin/env python3
+"""
+Exposure Monitor — OSINT watchlist CLI
+========================================
+Tracks emails and domains against legitimate breach-disclosure and
+infrastructure-exposure sources (Have I Been Pwned, Shodan, VirusTotal).
+
+This does NOT crawl the dark web directly — that requires anonymized
+(Tor) infrastructure and raises different legal/operational questions.
+Instead it monitors the same underlying signal (breach dumps, exposed
+hosts, malicious-domain reputation) through legitimate, ToS-compliant
+APIs, which is how most practical OSINT monitoring is actually done.
+
+Usage:
+    ./exposure-monitor add email you@company.com
+    ./exposure-monitor add domain company.com
+    ./exposure-monitor list
+    ./exposure-monitor check --all
+    ./exposure-monitor check you@company.com
+    ./exposure-monitor report --json
+    ./exposure-monitor configure
+
+Config and watchlist are stored in ~/.config/exposure-monitor/
+"""
+
+import argparse
+import json
+import os
+import sys
+import time
+import urllib.request
+import urllib.error
+import urllib.parse
+from datetime import datetime, timezone
+from http.server import HTTPServer, BaseHTTPRequestHandler
+from threading import Lock
+
+CONFIG_DIR = os.path.expanduser("~/.config/exposure-monitor")
+CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
+WATCHLIST_FILE = os.path.join(CONFIG_DIR, "watchlist.json")
+SERVER_PID_FILE = os.path.join(CONFIG_DIR, "dashboard.pid")
+SERVER_PORT = 8899
+SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+HTML_FILE = os.path.join(SCRIPT_DIR, "exposure-monitor.html")
+
+# ---- terminal colors (no external deps) ----
+class C:
+    RESET = "\033[0m"
+    BOLD = "\033[1m"
+    DIM = "\033[2m"
+    RED = "\033[38;5;167m"
+    AMBER = "\033[38;5;179m"
+    TEAL = "\033[38;5;79m"
+    GREY = "\033[38;5;245m"
+
+def color(text, c):
+    if not sys.stdout.isatty():
+        return text
+    return f"{c}{text}{C.RESET}"
+
+
+# ---------------------------------------------------------------- storage --
+
+def ensure_config_dir():
+    os.makedirs(CONFIG_DIR, exist_ok=True)
+
+def load_json(path, default):
+    if not os.path.exists(path):
+        return default
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (json.JSONDecodeError, OSError):
+        return default
+
+def save_json(path, data):
+    ensure_config_dir()
+    with open(path, "w") as f:
+        json.dump(data, f, indent=2)
+    os.chmod(path, 0o600)  # config may hold API keys — keep it user-only
+
+def load_config():
+    return load_json(CONFIG_FILE, {"hibp_key": "", "shodan_key": "", "vt_key": ""})
+
+def load_watchlist():
+    return load_json(WATCHLIST_FILE, [])
+
+def save_watchlist(items):
+    save_json(WATCHLIST_FILE, items)
+
+
+# ------------------------------------------------------------- http calls --
+
+def http_get_json(url, headers=None, timeout=15):
+    req = urllib.request.Request(url, headers=headers or {})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.status, json.loads(resp.read().decode())
+
+def try_http_get_json(url, headers=None, timeout=15):
+    """Returns (status, data_or_None, error_or_None)."""
+    try:
+        status, data = http_get_json(url, headers, timeout)
+        return status, data, None
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return 404, None, None
+        return e.code, None, f"HTTP {e.code}"
+    except urllib.error.URLError as e:
+        return None, None, f"network error: {e.reason}"
+    except Exception as e:
+        return None, None, str(e)
+
+
+# ------------------------------------------------------------- data sources --
+
+def check_hibp_email(email, key):
+    url = ("https://haveibeenpwned.com/api/v3/breachedaccount/"
+           + urllib.parse.quote(email) + "?truncateResponse=false")
+    status, data, err = try_http_get_json(url, {"hibp-api-key": key, "user-agent": "exposure-monitor-cli"})
+    if err:
+        return [], f"HIBP email: {err}"
+    if status == 404 or not data:
+        return [], None
+    findings = []
+    for b in data:
+        classes = b.get("DataClasses", [])
+        sev = "high" if any("password" in c.lower() or "financial" in c.lower() or "credit" in c.lower() for c in classes) else "med"
+        findings.append({
+            "date": (b.get("BreachDate") or "")[:7],
+            "title": f'{b.get("Title")} breach',
+            "detail": "Exposed data: " + ", ".join(classes),
+            "source": "HaveIBeenPwned (breach corpus)",
+            "severity": sev,
+        })
+    return findings, None
+
+def check_hibp_domain(domain, key):
+    url = "https://haveibeenpwned.com/api/v3/breacheddomain/" + urllib.parse.quote(domain)
+    status, data, err = try_http_get_json(url, {"hibp-api-key": key, "user-agent": "exposure-monitor-cli"})
+    if status == 403:
+        return [], "HIBP domain: domain not verified with HIBP (DNS TXT record required)"
+    if err:
+        return [], f"HIBP domain: {err}"
+    if not data:
+        return [], None
+    findings = []
+    for alias, breach in data.items():
+        findings.append({
+            "date": "—",
+            "title": f"Account breached — {breach}",
+            "detail": f'Alias "{alias}" at this domain appeared in the "{breach}" breach.',
+            "source": "HaveIBeenPwned (domain search)",
+            "severity": "high",
+        })
+    return findings, None
+
+def check_shodan_domain(domain, key):
+    url = ("https://api.shodan.io/shodan/host/search?key=" + urllib.parse.quote(key)
+           + "&query=" + urllib.parse.quote(f"hostname:{domain}"))
+    status, data, err = try_http_get_json(url)
+    if err:
+        return [], f"Shodan: {err}"
+    findings = []
+    for m in (data or {}).get("matches", [])[:8]:
+        product = m.get("product") or "unidentified service"
+        risky = any(p in product.lower() for p in ["rdp", "telnet", "ftp", "mongodb", "redis", "elasticsearch"])
+        findings.append({
+            "date": (m.get("timestamp") or "")[:10],
+            "title": f'Exposed service — {product} on port {m.get("port")}',
+            "detail": f'Host {m.get("ip_str")} is publicly reachable running {product}.',
+            "source": "Shodan (host scan)",
+            "severity": "high" if risky else "med",
+        })
+    return findings, None
+
+def check_shodan_ip(ip, key):
+    url = ("https://api.shodan.io/shodan/host/search?key=" + urllib.parse.quote(key)
+           + "&query=" + urllib.parse.quote(ip))
+    status, data, err = try_http_get_json(url)
+    if err:
+        return [], f"Shodan: {err}"
+    findings = []
+    for m in (data or {}).get("matches", [])[:8]:
+        product = m.get("product") or "unidentified service"
+        risky = any(p in product.lower() for p in ["rdp", "telnet", "ftp", "mongodb", "redis", "elasticsearch"])
+        findings.append({
+            "date": (m.get("timestamp") or "")[:10],
+            "title": f'Exposed service — {product} on port {m.get("port")}',
+            "detail": f'Host {m.get("ip_str")} is publicly reachable running {product}.',
+            "source": "Shodan (IP scan)",
+            "severity": "high" if risky else "med",
+        })
+    return findings, None
+
+def check_virustotal_domain(domain, key):
+    """Domain reputation — flags if VT's community/engines mark it malicious/suspicious."""
+    url = "https://www.virustotal.com/api/v3/domains/" + urllib.parse.quote(domain)
+    status, data, err = try_http_get_json(url, {"x-apikey": key})
+    if err:
+        return [], f"VirusTotal: {err}"
+    if not data:
+        return [], None
+    data_obj = data.get("data") or {}
+    attrs = data_obj.get("attributes") or {}
+    stats = attrs.get("last_analysis_stats") or {}
+    malicious = stats.get("malicious", 0)
+    suspicious = stats.get("suspicious", 0)
+    findings = []
+    if malicious or suspicious:
+        findings.append({
+            "date": datetime.now(timezone.utc).strftime("%Y-%m"),
+            "title": f"Domain reputation flagged ({malicious} malicious / {suspicious} suspicious)",
+            "detail": "One or more security vendors flagged this domain in their latest scan.",
+            "source": "VirusTotal (engine consensus)",
+            "severity": "high" if malicious else "med",
+        })
+    return findings, None
+
+def check_virustotal_ip(ip, key):
+    """IP reputation — flags if VT marks the IP as malicious/suspicious."""
+    url = "https://www.virustotal.com/api/v3/ip_addresses/" + urllib.parse.quote(ip)
+    status, data, err = try_http_get_json(url, {"x-apikey": key})
+    if err:
+        return [], f"VirusTotal: {err}"
+    if not data:
+        return [], None
+    data_obj = data.get("data") or {}
+    attrs = data_obj.get("attributes") or {}
+    stats = attrs.get("last_analysis_stats") or {}
+    malicious = stats.get("malicious", 0)
+    suspicious = stats.get("suspicious", 0)
+    findings = []
+    if malicious or suspicious:
+        findings.append({
+            "date": datetime.now(timezone.utc).strftime("%Y-%m"),
+            "title": f"IP reputation flagged ({malicious} malicious / {suspicious} suspicious)",
+            "detail": "One or more security vendors flagged this IP in their latest scan.",
+            "source": "VirusTotal (engine consensus)",
+            "severity": "high" if malicious else "med",
+        })
+    return findings, None
+
+def demo_findings(target_type, value):
+    """Deterministic, clearly-labeled sample data — used only when no API keys are configured."""
+    seed = sum(ord(c) for c in value) % 4
+    pool_email = [
+        {"date": "2023-11", "title": 'Sample breach — "CloudSuite CRM"',
+         "detail": "Demo record: email + hashed password reportedly in a sample breach dump.",
+         "source": "DEMO DATA (not real)", "severity": "high"},
+        {"date": "2022-04", "title": "Sample paste mention",
+         "detail": "Demo record: address appears in a sample paste-index illustration.",
+         "source": "DEMO DATA (not real)", "severity": "med"},
+        {"date": "2021-08", "title": 'Sample breach — "FitTrack App"',
+         "detail": "Demo record: email only, no password data, in a sample breach.",
+         "source": "DEMO DATA (not real)", "severity": "med"},
+    ]
+    pool_domain = [
+        {"date": "2024-02", "title": "Sample finding — exposed admin subdomain",
+         "detail": "Demo record: staging subdomain pattern found in sample recon data.",
+         "source": "DEMO DATA (not real)", "severity": "high"},
+        {"date": "2023-06", "title": "Sample finding — employee creds in breach corpus",
+         "detail": "Demo record: sample count of domain addresses in historical breaches.",
+         "source": "DEMO DATA (not real)", "severity": "med"},
+        {"date": "2022-09", "title": "Sample finding — leaked API key pattern",
+         "detail": "Demo record: illustrative credential pattern in a sample paste scan.",
+         "source": "DEMO DATA (not real)", "severity": "high"},
+    ]
+    pool_url = [
+        {"date": "2024-03", "title": "Sample finding — exposed URL endpoint",
+         "detail": "Demo record: a URL path on this domain appears in sample reconnaissance data.",
+         "source": "DEMO DATA (not real)", "severity": "high"},
+        {"date": "2023-07", "title": "Sample finding — URL in breach corpus",
+         "detail": "Demo record: sample URL on this domain found in historical breach compilations.",
+         "source": "DEMO DATA (not real)", "severity": "med"},
+    ]
+    pool_ip = [
+        {"date": "2024-01", "title": "Sample finding — open port on IP",
+         "detail": "Demo record: a publicly reachable service on this IP appears in sample scan data.",
+         "source": "DEMO DATA (not real)", "severity": "high"},
+        {"date": "2023-05", "title": "Sample finding — IP flagged in reputation feed",
+         "detail": "Demo record: this IP address appears in a sample malicious-IP list.",
+         "source": "DEMO DATA (not real)", "severity": "med"},
+    ]
+    if target_type == "email":
+        pool = pool_email
+    elif target_type == "url":
+        pool = pool_url
+    elif target_type == "ip":
+        pool = pool_ip
+    else:
+        pool = pool_domain
+    return pool[:seed]
+
+
+# ------------------------------------------------------------------ engine --
+
+def run_check(target, config):
+    ttype, value = target["type"], target["value"]
+    findings, notes = [], []
+    used_live = False
+
+    if ttype == "email":
+        if config.get("hibp_key"):
+            used_live = True
+            f, err = check_hibp_email(value, config["hibp_key"])
+            findings += f
+            if err: notes.append(err)
+    elif ttype == "url":
+        parsed = urllib.parse.urlparse(value)
+        domain = parsed.netloc or parsed.path
+        domain = domain.split('/')[0].split(':')[0]
+        if not domain:
+            findings = demo_findings(ttype, value)
+            notes.append("invalid URL — showing demo data")
+            target["findings"] = findings
+            target["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+            target["notes"] = notes
+            return target
+        if config.get("hibp_key"):
+            used_live = True
+            f, err = check_hibp_domain(domain, config["hibp_key"])
+            findings += f
+            if err: notes.append(err)
+        if config.get("shodan_key"):
+            used_live = True
+            f, err = check_shodan_domain(domain, config["shodan_key"])
+            findings += f
+            if err: notes.append(err)
+        if config.get("vt_key"):
+            used_live = True
+            f, err = check_virustotal_domain(domain, config["vt_key"])
+            findings += f
+            if err: notes.append(err)
+    elif ttype == "ip":
+        if config.get("shodan_key"):
+            used_live = True
+            f, err = check_shodan_ip(value, config["shodan_key"])
+            findings += f
+            if err: notes.append(err)
+        if config.get("vt_key"):
+            used_live = True
+            f, err = check_virustotal_ip(value, config["vt_key"])
+            findings += f
+            if err: notes.append(err)
+    else:  # domain
+        if config.get("hibp_key"):
+            used_live = True
+            f, err = check_hibp_domain(value, config["hibp_key"])
+            findings += f
+            if err: notes.append(err)
+        if config.get("shodan_key"):
+            used_live = True
+            f, err = check_shodan_domain(value, config["shodan_key"])
+            findings += f
+            if err: notes.append(err)
+        if config.get("vt_key"):
+            used_live = True
+            f, err = check_virustotal_domain(value, config["vt_key"])
+            findings += f
+            if err: notes.append(err)
+
+    if not used_live:
+        findings = demo_findings(ttype, value)
+        notes.append("demo mode — run `exposure-monitor configure` to add real API keys")
+
+    target["findings"] = findings
+    target["checked_at"] = datetime.now(timezone.utc).isoformat(timespec="seconds")
+    target["notes"] = notes
+    return target
+
+
+# --------------------------------------------------------------- printing --
+
+SEV_LABEL = {"high": color("HIGH", C.RED), "med": color("REVIEW", C.AMBER)}
+
+def print_target_report(t):
+    print(color(f'\n{t["value"]}', C.BOLD), color(f'({t["type"]})', C.GREY))
+    if not t.get("checked_at"):
+        print(color("  not yet checked — run: exposure-monitor check " + t["value"], C.GREY))
+        return
+    print(color(f'  last checked: {t["checked_at"]}', C.GREY))
+    for note in t.get("notes", []):
+        print(color(f"  ⚠ {note}", C.AMBER))
+    if not t["findings"]:
+        print(color("  ✓ no exposure found", C.TEAL))
+        return
+    for f in t["findings"]:
+        sev = SEV_LABEL.get(f["severity"], f["severity"])
+        print(f'  [{sev}] {f["title"]}')
+        print(color(f'          {f["detail"]}', C.GREY))
+        print(color(f'          source: {f["source"]} · {f["date"]}', C.DIM))
+
+
+# ------------------------------------------------------------------- CLI --
+
+def cmd_add(args):
+    watchlist = load_watchlist()
+    if any(t["value"].lower() == args.value.lower() for t in watchlist):
+        print(f"Already on watchlist: {args.value}")
+        return
+    watchlist.append({"type": args.type, "value": args.value, "findings": [], "checked_at": None, "notes": []})
+    save_watchlist(watchlist)
+    print(f"Added {args.type}: {args.value}")
+
+def cmd_remove(args):
+    watchlist = load_watchlist()
+    new_list = [t for t in watchlist if t["value"].lower() != args.value.lower()]
+    if len(new_list) == len(watchlist):
+        print(f"Not found: {args.value}")
+        return
+    save_watchlist(new_list)
+    print(f"Removed: {args.value}")
+
+def cmd_list(args):
+    watchlist = load_watchlist()
+    if not watchlist:
+        print("Watchlist is empty. Add a target with: exposure-monitor add email you@company.com")
+        return
+    for t in watchlist:
+        status = "unchecked"
+        if t.get("checked_at"):
+            highs = sum(1 for f in t["findings"] if f["severity"] == "high")
+            status = color(f"{highs} high", C.RED) if highs else (color("clear", C.TEAL) if not t["findings"] else color(f'{len(t["findings"])} findings', C.AMBER))
+        print(f'  {t["type"]:<7} {t["value"]:<35} {status}')
+
+def cmd_check(args):
+    config = load_config()
+    watchlist = load_watchlist()
+    if not watchlist:
+        print("Watchlist is empty. Add a target first with: exposure-monitor add email you@company.com")
+        return
+
+    if not args.all and not args.value:
+        print("Specify a target to check, or use --all.\n  e.g. exposure-monitor check you@company.com")
+        print("       exposure-monitor check --all")
+        return
+
+    targets = watchlist if args.all else [t for t in watchlist if t["value"].lower() == args.value.lower()]
+    if not targets:
+        print(f"No matching target on watchlist: {args.value}")
+        return
+
+    for t in targets:
+        print(color(f'Checking {t["value"]}...', C.GREY), end=" ", flush=True)
+        run_check(t, config)
+        print("done")
+
+    save_watchlist(watchlist)
+
+    for t in targets:
+        print_target_report(t)
+
+    high_total = sum(1 for t in targets for f in t["findings"] if f["severity"] == "high")
+    if args.exit_code and high_total:
+        sys.exit(1)  # non-zero exit lets cron/CI treat this as an alert
+
+def cmd_report(args):
+    watchlist = load_watchlist()
+    if args.json:
+        print(json.dumps(watchlist, indent=2))
+        return
+    if not watchlist:
+        print("Watchlist is empty.")
+        return
+    for t in watchlist:
+        print_target_report(t)
+
+def cmd_configure(args):
+    ensure_config_dir()
+    config = load_config()
+    print("Enter API keys (leave blank to keep current / skip a source).\n")
+    for label, key in [("Have I Been Pwned", "hibp_key"), ("Shodan", "shodan_key"), ("VirusTotal", "vt_key")]:
+        current = "set" if config.get(key) else "not set"
+        val = input(f"{label} API key [{current}]: ").strip()
+        if val:
+            config[key] = val
+    save_json(CONFIG_FILE, config)
+    print(f"\nSaved to {CONFIG_FILE} (permissions restricted to your user).")
+
+def cmd_watch(args):
+    print(f"Watching all targets every {args.interval} minutes. Ctrl+C to stop.")
+    try:
+        while True:
+            cmd_check(argparse.Namespace(all=True, value=None, exit_code=False))
+            time.sleep(args.interval * 60)
+    except KeyboardInterrupt:
+        print("\nStopped.")
+
+
+# --------------------------------------------------------------- dashboard server --
+
+class DashboardHandler(BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/" or self.path == "/index.html":
+            self.serve_html()
+        elif self.path == "/api/watchlist":
+            self.serve_watchlist()
+        elif self.path == "/api/config":
+            self.serve_config()
+        else:
+            self.send_error(404, "Not found")
+
+    def do_POST(self):
+        if self.path == "/api/watchlist":
+            self.update_watchlist()
+        else:
+            self.send_error(404, "Not found")
+
+    def serve_html(self):
+        path = HTML_FILE
+        if not os.path.exists(path):
+            self.send_error(404, "Dashboard HTML not found")
+            return
+        with open(path, "rb") as f:
+            data = f.read()
+        self.send_response(200)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def serve_watchlist(self):
+        watchlist = load_watchlist()
+        data = json.dumps(watchlist).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def serve_config(self):
+        config = load_config()
+        safe = dict(config)
+        safe.pop("hibp_key", None)
+        safe.pop("shodan_key", None)
+        safe.pop("vt_key", None)
+        data = json.dumps(safe).encode()
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+    def update_watchlist(self):
+        length = int(self.headers.get("Content-Length", 0))
+        body = self.rfile.read(length)
+        try:
+            watchlist = json.loads(body)
+        except json.JSONDecodeError:
+            self.send_error(400, "Invalid JSON")
+            return
+        if not isinstance(watchlist, list):
+            self.send_error(400, "Expected JSON array")
+            return
+        save_watchlist(watchlist)
+        self.send_response(200)
+        self.send_header("Content-Type", "application/json")
+        self.end_headers()
+        self.wfile.write(json.dumps({"status": "ok"}).encode())
+
+    def log_message(self, format, *args):
+        pass
+
+
+def cmd_serve(args):
+    ensure_config_dir()
+    pid = get_server_pid()
+    if pid and os.path.exists(f"/proc/{pid}"):
+        print(f"Dashboard server already running on port {args.port} (PID {pid})")
+        return
+
+    server = HTTPServer(("127.0.0.1", args.port), DashboardHandler)
+    with open(SERVER_PID_FILE, "w") as f:
+        f.write(str(os.getpid()))
+
+    url = f"http://127.0.0.1:{args.port}"
+    print(f"Serving dashboard at {url}")
+    print("Press Ctrl+C to stop, or run: exposure-monitor serve-stop")
+
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        print("\nStopping server...")
+    finally:
+        server.shutdown()
+        if os.path.exists(SERVER_PID_FILE):
+            os.remove(SERVER_PID_FILE)
+
+def cmd_serve_stop(args):
+    pid = get_server_pid()
+    if not pid:
+        print("No dashboard server running.")
+        return
+    try:
+        os.kill(pid, 15)  # SIGTERM
+        print(f"Stopped dashboard server (PID {pid})")
+    except ProcessLookupError:
+        print("Server process not found. Cleaning up PID file.")
+    finally:
+        if os.path.exists(SERVER_PID_FILE):
+            os.remove(SERVER_PID_FILE)
+
+def get_server_pid():
+    if not os.path.exists(SERVER_PID_FILE):
+        return None
+    try:
+        with open(SERVER_PID_FILE) as f:
+            return int(f.read().strip())
+    except (OSError, ValueError):
+        return None
+
+
+def build_parser():
+    p = argparse.ArgumentParser(
+        prog="exposure-monitor",
+        description="OSINT watchlist for leaked credentials, exposed infrastructure, and domain reputation.",
+    )
+    sub = p.add_subparsers(dest="command", required=True)
+
+    p_add = sub.add_parser("add", help="Add a target to the watchlist")
+    p_add.add_argument("type", choices=["email", "domain", "url", "ip"])
+    p_add.add_argument("value")
+    p_add.set_defaults(func=cmd_add)
+
+    p_rm = sub.add_parser("remove", help="Remove a target from the watchlist")
+    p_rm.add_argument("value")
+    p_rm.set_defaults(func=cmd_remove)
+
+    p_list = sub.add_parser("list", help="List watchlist targets and their last-known status")
+    p_list.set_defaults(func=cmd_list)
+
+    p_check = sub.add_parser("check", help="Run a live/demo check against one or all targets")
+    p_check.add_argument("value", nargs="?", help="Specific target to check")
+    p_check.add_argument("--all", action="store_true", help="Check every target on the watchlist")
+    p_check.add_argument("--exit-code", action="store_true", help="Exit 1 if any high-severity finding — useful in cron/CI")
+    p_check.set_defaults(func=cmd_check)
+
+    p_report = sub.add_parser("report", help="Print the last known findings without re-checking")
+    p_report.add_argument("--json", action="store_true", help="Output as JSON")
+    p_report.set_defaults(func=cmd_report)
+
+    p_conf = sub.add_parser("configure", help="Interactively set API keys")
+    p_conf.set_defaults(func=cmd_configure)
+
+    p_watch = sub.add_parser("watch", help="Loop checks on an interval (foreground; pair with systemd/cron for real scheduling)")
+    p_watch.add_argument("--interval", type=int, default=60, help="Minutes between checks (default 60)")
+    p_watch.set_defaults(func=cmd_watch)
+
+    p_serve = sub.add_parser("serve", help="Start local dashboard server")
+    p_serve.add_argument("--port", type=int, default=SERVER_PORT, help=f"Port to listen on (default {SERVER_PORT})")
+    p_serve.set_defaults(func=cmd_serve)
+
+    p_serve_stop = sub.add_parser("serve-stop", help="Stop the local dashboard server")
+    p_serve_stop.set_defaults(func=cmd_serve_stop)
+
+    return p
+
+
+def main():
+    parser = build_parser()
+    args = parser.parse_args()
+    args.func(args)
+
+if __name__ == "__main__":
+    main()
