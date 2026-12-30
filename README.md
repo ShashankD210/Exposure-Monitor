@@ -1,6 +1,6 @@
 # Exposure Monitor
 
-An OSINT watchlist for leaked credentials, exposed infrastructure, and domain/IP reputation. It ships as both a standalone HTML dashboard and a Python 3 CLI.
+An OSINT watchlist for leaked credentials, exposed infrastructure, and domain/IP reputation. It ships with an authenticated Python dashboard/backend, a standalone demo HTML view, and a Python 3 CLI.
 
 It does **not** crawl the dark web directly (that needs Tor-routed infrastructure). Instead, it monitors the same underlying signal through legitimate APIs.
 
@@ -8,7 +8,7 @@ It does **not** crawl the dark web directly (that needs Tor-routed infrastructur
 
 | File | Description |
 |------|-------------|
-| `exposure-monitor.html` | Self-contained HTML dashboard (open in any browser or serve via CLI) |
+| `exposure-monitor.html` | Dashboard frontend (use with authenticated `server.py`; standalone use is demo/offline only) |
 | `exposure-monitor` | Python CLI for local/automated checks |
 | `exposure-monitor-README.md` | Detailed CLI documentation |
 | `README.md` | Project overview and quick reference |
@@ -106,22 +106,16 @@ Interactively set API keys for HIBP, Shodan, and VirusTotal. Keys are stored in 
 
 Loop checks on all targets at the specified interval (default: 60 minutes). Runs in the foreground; pair with systemd/cron for production scheduling.
 
-### `serve [--port PORT]`
+### `serve` (deprecated and disabled)
 
-Start a local web server to serve the dashboard and API. The server runs in the foreground until stopped with Ctrl+C or `serve-stop`.
-
-```bash
-./exposure-monitor serve
-# Open http://127.0.0.1:8899 in your browser
-```
-
-### `serve-stop`
-
-Stop the running dashboard server.
+The legacy CLI dashboard server is disabled because it did not enforce authentication. Use the authenticated backend instead:
 
 ```bash
-./exposure-monitor serve-stop
+cp .env.example .env
+# Set EXPOSURE_PASSWORD (at least 16 characters) and any provider keys.
+python server.py
 ```
+
 
 ## Dashboard integration
 
