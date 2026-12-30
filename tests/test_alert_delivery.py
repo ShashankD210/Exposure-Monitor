@@ -66,6 +66,14 @@ class AlertDeliveryRetryTests(unittest.TestCase):
                 self.assertEqual(entry["status"], "dead")
                 self.assertEqual(entry["attempts"], 8)
 
+    def test_retry_worker_runs_without_scheduler_and_stops_cleanly(self):
+        stop = mock.Mock()
+        stop.is_set.side_effect = [False, True]
+        with mock.patch.object(server, "process_alert_queue") as process:
+            server.alert_retry_worker(stop, poll_seconds=2)
+        process.assert_called_once_with()
+        stop.wait.assert_called_once_with(2)
+
     def test_queue_prunes_completed_history_without_dropping_pending_alerts(self):
         pending = [{"id": "pending", "status": "pending", "attempts": 2}]
         completed = [{"id": str(i), "status": "sent"} for i in range(5100)]

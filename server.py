@@ -208,6 +208,15 @@ def notify(t):
             _write_alert_queue(queue)
     process_alert_queue()
 
+def alert_retry_worker(stop_event, poll_seconds=15):
+    """Retry durable alert deliveries independently of recurring scan scheduling."""
+    while not stop_event.is_set():
+        try:
+            process_alert_queue()
+        except Exception as ex:
+            LOGGER.error("alert_retry_worker_failed error_type=%s", type(ex).__name__)
+        stop_event.wait(poll_seconds)
+
 def check(t):
  r=monitor.run_check(dict(t),config());r["last_checked_epoch"]=int(time.time())
  append("history.jsonl",{"at":datetime.now(timezone.utc).isoformat(),"target":r});audit("check",r["value"],len(r.get("findings",[])));notify(r);return dashboard_target(r)
@@ -339,6 +348,10 @@ def main():
  if not PASSWORD or len(PASSWORD)<16:raise SystemExit("Set EXPOSURE_PASSWORD to at least 16 characters before starting.")
  if INTERVAL<0:raise SystemExit("EXPOSURE_INTERVAL_MINUTES cannot be negative.")
  DATA.mkdir(parents=True,exist_ok=True)
+ retry_poll_seconds = max(1, min(300, int(os.getenv("ALERT_RETRY_POLL_SECONDS", "15"))))
+ retry_stop = threading.Event()
+ threading.Thread(target=alert_retry_worker,args=(retry_stop,retry_poll_seconds),daemon=True,name="alert-retry-worker").start()
+ LOGGER.info('alert_retry_worker_started poll_seconds=%s',retry_poll_seconds)
  if INTERVAL>0:
   LOGGER.info('scheduler_started interval_minutes=%s',INTERVAL)
   threading.Thread(target=scheduler,daemon=True).start()
