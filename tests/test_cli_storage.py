@@ -1,3 +1,4 @@
+import importlib.machinery
 import importlib.util
 import os
 import tempfile
@@ -14,7 +15,10 @@ class CliStoragePathTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             data_dir = Path(temporary) / "shared-data"
             with mock.patch.dict(os.environ, {"EXPOSURE_DATA_DIR": str(data_dir)}):
-                spec = importlib.util.spec_from_file_location("exposure_monitor_cli_test", ROOT / "exposure-monitor")
+                spec = importlib.util.spec_from_loader(
+                    "exposure_monitor_cli_test",
+                    importlib.machinery.SourceFileLoader("exposure_monitor_cli_test", str(ROOT / "exposure-monitor")),
+                )
                 cli = importlib.util.module_from_spec(spec)
                 spec.loader.exec_module(cli)
             self.assertEqual(Path(cli.WATCHLIST_FILE), data_dir / "watchlist.json")
