@@ -16,3 +16,6 @@ __pycache__/
 htmlcov/
 
 .env
+
+# Local backups may contain sensitive monitoring data
+backups/

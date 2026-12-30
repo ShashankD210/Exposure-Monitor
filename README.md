@@ -177,7 +177,7 @@ Run tests with: python -m unittest discover -s tests -v
 - Responses include anti-framing, MIME-sniffing, referrer, permissions, and Content Security Policy headers; authenticated content is marked `no-store`.
 - Watchlist IDs are deterministic across restarts. Keep one server instance per data directory; use external coordination before running multiple replicas.
 - The CLI remains available for local use and stores its API keys with owner-only file permissions.
-- Back up the data directory containing the watchlist, audit trail, scan history, and `alert_state.json` (notification deduplication state). Restore-test backups periodically.
+- Back up the data directory containing the watchlist, audit trail, scan history, and `alert_state.json` (notification deduplication state). Use `./scripts/backup-data.sh` to create a mode-600 archive under the ignored `backups/` directory. Restore with `./scripts/restore-data.sh backups/<archive>.tar.gz`; the script stops the app, validates and restores only recognized state files, then starts the app again. Store backups off-host and test restores regularly. These scripts cover application state, not Caddy's separate certificate volume.
 - Docker Compose runs with a read-only container root, dropped Linux capabilities, no-new-privileges, a bounded PID count, and rotated container logs. The persistent `/data` volume remains writable.
 - SMTP uses STARTTLS by default, including for relays that do not require SMTP authentication. Compose explicitly forwards `SMTP_STARTTLS` into the application container. Set `SMTP_STARTTLS=false` only for a trusted local relay; SMTP authentication is refused when STARTTLS is disabled.
 - Login-throttle tracking is capped to prevent unbounded memory growth from many distinct source IPs.
@@ -194,3 +194,14 @@ docker compose --profile https up --build -d
 Caddy terminates TLS and proxies to the internal application service; the application port remains unpublished beyond localhost. Certificate issuance requires a publicly resolvable domain and reachable validation ports. Keep the Caddy data volume backed up because it stores certificate state.
 
 The repository's GitHub CodeQL default setup is enabled. Do not also enable an advanced CodeQL workflow in `.github/workflows`, as GitHub rejects uploads from advanced configuration while default setup is active. CI separately validates Compose and builds the Docker image.
+
+### Backup and restore
+
+Run from the directory containing `docker-compose.yml`:
+
+```bash
+./scripts/backup-data.sh
+./scripts/restore-data.sh backups/exposure-monitor-YYYYMMDDTHHMMSSZ.tar.gz
+```
+
+Backups contain only `watchlist.json`, `audit.jsonl`, `history.jsonl`, and `alert_state.json`. The archive is written with owner-only permissions. Restore stops the application first and accepts only those exact regular-file names; it rejects path traversal, links, and oversized members. Copy archives to encrypted off-host storage and retain multiple generations. This application-state backup does not include Caddy's `caddy-data` certificate volume; back that volume up separately if you use the HTTPS profile. Test restore procedures on a staging deployment before relying on them in production.
