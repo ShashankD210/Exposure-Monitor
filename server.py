@@ -77,11 +77,21 @@ def _read_alert_queue():
     except (OSError, ValueError):
         return []
 
+MAX_PENDING_ALERTS = 5000
+MAX_COMPLETED_ALERT_HISTORY = 5000
+
 def _write_alert_queue(rows):
+    """Persist every pending alert; prune only completed history when bounded."""
+    pending = [row for row in rows if row.get("status") == "pending"]
+    completed = [row for row in rows if row.get("status") in ("sent", "dead")]
+    if len(pending) > MAX_PENDING_ALERTS:
+        raise ValueError("alert outbox pending capacity reached; pending alerts were not discarded")
+    retained_completed = completed[-MAX_COMPLETED_ALERT_HISTORY:]
+    retained = pending + retained_completed[-max(0, 10000 - len(pending)):]
     DATA.mkdir(parents=True, exist_ok=True)
     path = DATA / "alert_queue.json.tmp"
     with path.open("w") as stream:
-        json.dump(rows[-5000:], stream, indent=2)
+        json.dump(retained, stream, indent=2)
         stream.flush()
         os.fsync(stream.fileno())
     os.chmod(path, 0o600)
@@ -182,6 +192,11 @@ def notify(t):
                 continue
             exists = any(item.get("target") == target and item.get("channel") == channel and item.get("fingerprint") == fingerprint and item.get("status") in ("pending", "sent") for item in queue)
             if not exists:
+                pending_count = sum(item.get("status") == "pending" for item in queue)
+                if pending_count >= MAX_PENDING_ALERTS:
+                    LOGGER.error("alert_outbox_capacity_reached channel=%s target=%s", channel, target)
+                    audit("alert_outbox_capacity_reached", str(t["value"]), channel)
+                    continue
                 queue.append({
                     "id": hashlib.sha256((target + channel + fingerprint).encode()).hexdigest(),
                     "target": target, "target_value": str(t["value"]), "channel": channel,

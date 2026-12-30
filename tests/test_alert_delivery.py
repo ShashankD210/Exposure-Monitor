@@ -66,6 +66,20 @@ class AlertDeliveryRetryTests(unittest.TestCase):
                 self.assertEqual(entry["status"], "dead")
                 self.assertEqual(entry["attempts"], 8)
 
+    def test_queue_prunes_completed_history_without_dropping_pending_alerts(self):
+        pending = [{"id": "pending", "status": "pending", "attempts": 2}]
+        completed = [{"id": str(i), "status": "sent"} for i in range(5100)]
+        server._write_alert_queue(completed + pending)
+        rows = json.loads((server.DATA / "alert_queue.json").read_text())
+        self.assertIn("pending", [row["id"] for row in rows])
+        self.assertEqual(len(rows), 5001)
+
+    def test_queue_capacity_rejects_without_overwriting_pending_alerts(self):
+        rows = [{"id": str(i), "status": "pending"} for i in range(server.MAX_PENDING_ALERTS + 1)]
+        with self.assertRaisesRegex(ValueError, "pending capacity reached"):
+            server._write_alert_queue(rows)
+        self.assertFalse((server.DATA / "alert_queue.json").exists())
+
     def test_queue_is_private_and_deduplicates_pending_fingerprint(self):
         target = self.target("example.edu")
         with mock.patch.dict(os.environ, {"ALERT_WEBHOOK_URL": "https://alerts.invalid/hook", "ALERT_EMAIL_TO": ""}):
