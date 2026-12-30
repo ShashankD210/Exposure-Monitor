@@ -3,7 +3,7 @@
 import os, sys, tarfile, tempfile
 from pathlib import Path
 DATA = Path(os.environ.get("EXPOSURE_DATA_DIR", "/data"))
-ALLOWED = {"watchlist.json", "audit.jsonl", "history.jsonl", "alert_state.json"}
+ALLOWED = {"watchlist.json", "audit.jsonl", "history.jsonl", "alert_state.json", "alert_queue.json"}
 MAX_FILE_SIZE = 100 * 1024 * 1024
 MAX_TOTAL_SIZE = 250 * 1024 * 1024
 def restore_backup(source, data_dir=DATA):

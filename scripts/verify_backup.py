@@ -22,6 +22,16 @@ def verify_backup(source):
         state = root / "alert_state.json"
         if state.exists() and not isinstance(json.loads(state.read_text(encoding="utf-8")), dict):
             raise ValueError("alert_state.json must contain a JSON object")
+        queue = root / "alert_queue.json"
+        if queue.exists():
+            entries = json.loads(queue.read_text(encoding="utf-8"))
+            if not isinstance(entries, list) or any(
+                not isinstance(entry, dict)
+                or entry.get("status") not in ("pending", "sent", "dead")
+                or entry.get("channel") not in ("webhook", "email")
+                for entry in entries
+            ):
+                raise ValueError("alert_queue.json must contain valid alert queue entries")
         for name in ("audit.jsonl", "history.jsonl"):
             path = root / name
             if path.exists():

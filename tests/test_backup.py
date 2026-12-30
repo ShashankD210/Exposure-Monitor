@@ -10,11 +10,13 @@ class BackupRestoreTests(unittest.TestCase):
             source_dir, target_dir = Path(source), Path(target)
             (source_dir / "watchlist.json").write_text('[{"type":"domain"}]')
             (source_dir / "alert_state.json").write_text('{"domain:example.com":{}}')
+            (source_dir / "alert_queue.json").write_text('[{"channel":"webhook","status":"pending"}]')
             (source_dir / "unrelated.txt").write_text("must not be backed up")
             archive = io.BytesIO(); write_backup(archive, source_dir); archive.seek(0)
             restore_backup(archive, target_dir)
             self.assertEqual((target_dir / "watchlist.json").read_text(), '[{"type":"domain"}]')
             self.assertEqual((target_dir / "alert_state.json").read_text(), '{"domain:example.com":{}}')
+            self.assertEqual((target_dir / "alert_queue.json").read_text(), '[{"channel":"webhook","status":"pending"}]')
             self.assertFalse((target_dir / "unrelated.txt").exists())
             self.assertEqual((target_dir / "watchlist.json").stat().st_mode & 0o777, 0o600)
 
