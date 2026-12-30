@@ -28,6 +28,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - name: Validate Compose configuration
-        run: EXPOSURE_PASSWORD=ci-only-password-not-used-in-production docker compose config --quiet
+        run: EXPOSURE_PASSWORD=ci-only-password-not-used-in-production EXPOSURE_DOMAIN=localhost docker compose config --quiet
       - name: Build container image
         run: docker build --pull -t exposure-monitor:${{ github.sha }} .
