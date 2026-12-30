@@ -62,7 +62,8 @@ def append(name,obj):
 def audit(action,target=None,detail=None):append("audit.jsonl",{"at":datetime.now(timezone.utc).isoformat(),"action":action,"target":target,"detail":detail})
 def config():return {"hibp_key":os.getenv("HIBP_API_KEY",""),"shodan_key":os.getenv("SHODAN_API_KEY",""),"vt_key":os.getenv("VIRUSTOTAL_API_KEY","")}
 def alert_fingerprint(high):
- canonical=json.dumps(high,sort_keys=True,separators=(',',':')).encode()
+ stable=[{key:item.get(key) for key in ('source','title','detail','severity')} for item in high]
+ canonical=json.dumps(stable,sort_keys=True,separators=(',',':')).encode()
  return hashlib.sha256(canonical).hexdigest()
 
 def notify(t):

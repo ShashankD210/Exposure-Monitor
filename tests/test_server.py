@@ -61,6 +61,9 @@ class ServerSchemaTests(unittest.TestCase):
     self.assertEqual(send.call_count,1)
     state=__import__("json").loads((server.DATA/"alert_state.json").read_text())
     self.assertIn("webhook",state["domain:example.com"])
+    changed={"type":"domain","value":"example.com","findings":[{"severity":"high","title":"Exposure","detail":"New evidence"}]}
+    server.notify(changed)
+    self.assertEqual(send.call_count,2)
  def test_authentication_rate_limit(self):
   from unittest import mock
   old_password=server.PASSWORD
