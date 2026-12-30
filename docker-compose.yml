@@ -1,0 +1,24 @@
+services:
+  exposure-monitor:
+    build: .
+    ports:
+      - "127.0.0.1:8899:8899"
+    environment:
+      EXPOSURE_USERNAME: ${EXPOSURE_USERNAME:-admin}
+      EXPOSURE_PASSWORD: ${EXPOSURE_PASSWORD:?Set EXPOSURE_PASSWORD}
+      HIBP_API_KEY: ${HIBP_API_KEY:-}
+      SHODAN_API_KEY: ${SHODAN_API_KEY:-}
+      VIRUSTOTAL_API_KEY: ${VIRUSTOTAL_API_KEY:-}
+      ALERT_WEBHOOK_URL: ${ALERT_WEBHOOK_URL:-}
+      ALERT_EMAIL_TO: ${ALERT_EMAIL_TO:-}
+      SMTP_HOST: ${SMTP_HOST:-localhost}
+      SMTP_PORT: ${SMTP_PORT:-25}
+      SMTP_USERNAME: ${SMTP_USERNAME:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      SMTP_FROM: ${SMTP_FROM:-exposure-monitor@localhost}
+      EXPOSURE_INTERVAL_MINUTES: ${EXPOSURE_INTERVAL_MINUTES:-0}
+    volumes:
+      - exposure-data:/root/.config/exposure-monitor
+    restart: unless-stopped
+volumes:
+  exposure-data:

@@ -420,35 +420,15 @@ function renderMain(){
 }
 
 async function runCheck(id){
-  const t = targets.find(x => x.id === id);
-  if(!t) return;
-  t.status = 'loading';
-  t.sourceNotes = null;
-  renderWatchlist();
-  renderMain();
-
-  try{
-    if(t.type === 'email' && hasHIBPKey()){
-      await liveCheckHIBPEmail(t);
-    } else if(t.type === 'domain' && (hasHIBPKey() || hasShodanKey() || hasVTKey())){
-      await liveCheckDomain(t);
-    } else if(t.type === 'url' && (hasHIBPKey() || hasShodanKey() || hasVTKey())){
-      await liveCheckUrl(t);
-    } else if(t.type === 'ip' && (hasShodanKey() || hasVTKey())){
-      await liveCheckIP(t);
-    } else {
-      await demoCheck(t);
-    }
-  } catch(err){
-    t.status = 'clear';
-    t.findings = [];
-    t.checkedAt = new Date().toLocaleTimeString([], {hour:'2-digit', minute:'2-digit'});
-    console.error('Check failed:', err);
-  }
-
-  renderWatchlist();
-  renderMain();
-  persistWatchlist();
+ const t=targets.find(x=>x.id===id); if(!t)return;
+ t.status='loading'; renderWatchlist(); renderMain();
+ try{
+  if(!apiBase)throw Error('Open this dashboard through the authenticated server.');
+  const r=await fetch(apiBase+'/api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:t.type,value:t.value})});
+  if(!r.ok)throw Error('Server check failed: '+r.status);
+  Object.assign(t,(await r.json()).target); await syncWatchlist();
+ }catch(err){t.status='pending';t.sourceNotes=[err.message||'Check unavailable'];}
+ renderWatchlist();renderMain();
 }
 
 async function liveCheckHIBPEmail(t){

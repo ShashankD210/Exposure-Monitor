@@ -1,0 +1,110 @@
+#!/usr/bin/env python3
+"""Authenticated server-side API proxy, audit/history store and scheduler."""
+import argparse, base64, hmac, json, os, threading, time, urllib.request
+from datetime import datetime, timezone
+from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
+from pathlib import Path
+import importlib.machinery, importlib.util
+ROOT=Path(__file__).resolve().parent
+DATA=Path(os.environ.get("EXPOSURE_DATA_DIR",str(Path.home()/".config/exposure-monitor")))
+USER=os.environ.get("EXPOSURE_USERNAME","admin"); PASSWORD=os.environ.get("EXPOSURE_PASSWORD","")
+HOST=os.environ.get("EXPOSURE_HOST","127.0.0.1"); PORT=int(os.environ.get("EXPOSURE_PORT","8899"))
+INTERVAL=int(os.environ.get("EXPOSURE_INTERVAL_MINUTES","0"))
+loader=importlib.machinery.SourceFileLoader("monitor_cli",str(ROOT/"exposure-monitor"))
+spec=importlib.util.spec_from_loader(loader.name,loader); monitor=importlib.util.module_from_spec(spec); loader.exec_module(monitor)
+def read_list():
+ try:return json.loads((DATA/"watchlist.json").read_text())
+ except (OSError,ValueError):return []
+def write_list(items):
+ DATA.mkdir(parents=True,exist_ok=True); p=DATA/"watchlist.json.tmp";p.write_text(json.dumps(items,indent=2));os.chmod(p,0o600);p.replace(DATA/"watchlist.json")
+def append(name,obj):
+ DATA.mkdir(parents=True,exist_ok=True);p=DATA/name
+ with p.open("a") as f:f.write(json.dumps(obj)+"\n")
+ os.chmod(p,0o600)
+def audit(action,target=None,detail=None):append("audit.jsonl",{"at":datetime.now(timezone.utc).isoformat(),"action":action,"target":target,"detail":detail})
+def config():return {"hibp_key":os.getenv("HIBP_API_KEY",""),"shodan_key":os.getenv("SHODAN_API_KEY",""),"vt_key":os.getenv("VIRUSTOTAL_API_KEY","")}
+def notify(t):
+ high=[x for x in t.get("findings",[]) if x.get("severity")=="high"]
+ if not high:return
+ payload=json.dumps({"text":"Exposure Monitor high-severity finding: "+t["value"],"target":t,"findings":high}).encode()
+ url=os.getenv("ALERT_WEBHOOK_URL","")
+ if url:
+  try:
+   req=urllib.request.Request(url,data=payload,headers={"Content-Type":"application/json"})
+   urllib.request.urlopen(req,timeout=10).close();audit("webhook_alert_sent",t["value"])
+  except Exception as ex:audit("webhook_alert_failed",t["value"],str(ex)[:200])
+ recipient=os.getenv("ALERT_EMAIL_TO","")
+ if recipient:
+  try:
+   import smtplib
+   from email.message import EmailMessage
+   m=EmailMessage();m["Subject"]="Exposure Monitor alert: "+t["value"];m["From"]=os.getenv("SMTP_FROM","exposure-monitor@localhost");m["To"]=recipient;m.set_content(payload.decode())
+   with smtplib.SMTP(os.getenv("SMTP_HOST","localhost"),int(os.getenv("SMTP_PORT","25")),timeout=10) as smtp:
+    if os.getenv("SMTP_USERNAME"):smtp.starttls();smtp.login(os.getenv("SMTP_USERNAME"),os.getenv("SMTP_PASSWORD",""))
+    smtp.send_message(m)
+   audit("email_alert_sent",t["value"])
+  except Exception as ex:audit("email_alert_failed",t["value"],str(ex)[:200])
+def check(t):
+ r=monitor.run_check(dict(t),config());r["last_checked_epoch"]=int(time.time())
+ append("history.jsonl",{"at":datetime.now(timezone.utc).isoformat(),"target":r});audit("check",r["value"],len(r.get("findings",[])));notify(r);return r
+class Handler(SimpleHTTPRequestHandler):
+ def __init__(self,*a,**k):super().__init__(*a,directory=str(ROOT),**k)
+ def auth(self):
+  if not PASSWORD:self.send_error(503,"Set EXPOSURE_PASSWORD");return False
+  good="Basic "+base64.b64encode((USER+":"+PASSWORD).encode()).decode()
+  if not hmac.compare_digest(self.headers.get("Authorization",""),good):
+   self.send_response(401);self.send_header("WWW-Authenticate",'Basic realm="Exposure Monitor"');self.send_header("Content-Length","0");self.end_headers();return False
+  return True
+ def reply(self,status,obj):
+  b=json.dumps(obj).encode();self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
+ def do_GET(self):
+  if not self.auth():return
+  if self.path=="/api/watchlist":return self.reply(200,read_list())
+  if self.path in ("/api/history","/api/audit"):
+   name="history.jsonl" if self.path.endswith("history") else "audit.jsonl"; rows=[]
+   try:rows=[json.loads(x) for x in (DATA/name).read_text().splitlines()[-500:]]
+   except OSError:pass
+   return self.reply(200,rows)
+  if self.path.startswith("/api/"):return self.send_error(404)
+  super().do_GET()
+ def do_POST(self):
+  if not self.auth():return
+  try:
+   n=int(self.headers.get("Content-Length","0"))
+   if n<1 or n>2097152:return self.send_error(413)
+   obj=json.loads(self.rfile.read(n))
+  except (ValueError,UnicodeDecodeError):return self.send_error(400,"Invalid JSON")
+  if self.path=="/api/watchlist":
+   if not isinstance(obj,list) or len(obj)>1000:return self.send_error(400,"Invalid watchlist")
+   seen=set()
+   for x in obj:
+    try:x["value"]=monitor.normalize_target(x["type"],x["value"])
+    except (ValueError,KeyError,TypeError) as ex:return self.send_error(400,str(ex))
+    k=(x["type"],x["value"])
+    if k in seen:return self.send_error(400,"Duplicate target")
+    seen.add(k)
+   write_list(obj);audit("watchlist_updated",detail=len(obj));return self.reply(200,{"status":"ok"})
+  if self.path=="/api/check":
+   try:t={"type":obj["type"],"value":monitor.normalize_target(obj["type"],obj["value"])}
+   except (ValueError,KeyError,TypeError) as ex:return self.send_error(400,str(ex))
+   r=check(t);items=read_list();found=False
+   for i,x in enumerate(items):
+    if x.get("type")==t["type"] and x.get("value")==t["value"]:items[i]=r;found=True
+   if not found:items.append(r)
+   write_list(items);return self.reply(200,{"target":r})
+  return self.send_error(404)
+ def log_message(self,*a):pass
+def scheduler():
+ while True:
+  items=read_list()
+  for i,t in enumerate(items):
+   try:items[i]=check(t)
+   except Exception as ex:audit("scheduled_check_failed",t.get("value"),str(ex)[:200])
+  write_list(items);time.sleep(INTERVAL*60)
+def main():
+ if not PASSWORD:raise SystemExit("Set a strong EXPOSURE_PASSWORD before starting.")
+ DATA.mkdir(parents=True,exist_ok=True)
+ if INTERVAL>0:threading.Thread(target=scheduler,daemon=True).start()
+ print("Authenticated dashboard at http://%s:%s"%(HOST,PORT))
+ ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
+if __name__=="__main__":main()

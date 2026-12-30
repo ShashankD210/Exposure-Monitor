@@ -168,3 +168,13 @@ When opened directly as a file (`exposure-monitor.html`), the dashboard runs in 
 - **Multiple recipients**: keep separate watchlists per team by pointing `XDG_CONFIG_HOME` at different directories.
 - **Commercial paste feeds**: if your org has access to Recorded Future, Flashpoint, or Intel 471, add a `check_*` function following the existing pattern.
 - **Rate limits**: HIBP's free tier is capped; Shodan search burns query credits per call — space out `--all` runs accordingly.
+
+## Secure backend and deployment
+
+Run the dashboard through server.py (not by opening the HTML file directly). Provider API keys are read by the server from environment variables and are not stored in browser localStorage. The server requires HTTP Basic authentication and refuses to start without EXPOSURE_PASSWORD.
+
+Docker: copy .env.example to .env, set a long unique password and provider credentials, then run docker compose up --build -d. Compose binds to localhost; use a TLS reverse proxy before remote access.
+
+Server features: authenticated server-side provider proxy; JSONL audit and historical scan records at /api/audit and /api/history; optional Slack-compatible JSON webhook and SMTP alerts; optional recurring scans using EXPOSURE_INTERVAL_MINUTES. The scheduler is intended for a single instance. Use external scheduling and centralized immutable logs for multi-instance/compliance deployments.
+
+Run tests with: python -m unittest discover -s tests -v
