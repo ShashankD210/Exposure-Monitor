@@ -82,7 +82,7 @@ sudo cp exposure-monitor /usr/local/bin/
 
 Add a target to the watchlist. Types: `email`, `domain`, `url`, `ip`.
 
-Prevents duplicates (case-insensitive for emails).
+Validates the target for its selected type and prevents duplicates (case-insensitive).
 
 ### `remove <value>`
 

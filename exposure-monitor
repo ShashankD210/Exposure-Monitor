@@ -25,7 +25,9 @@ Config and watchlist are stored in ~/.config/exposure-monitor/
 
 import argparse
 import json
+import ipaddress
 import os
+import re
 import sys
 import time
 import urllib.request
@@ -391,11 +393,56 @@ def print_target_report(t):
         print(color(f'          source: {f["source"]} · {f["date"]}', C.DIM))
 
 
+# ---------------------------------------------------------- target validation --
+
+def normalize_target(target_type, value):
+    """Validate and normalize a watchlist target before it is persisted."""
+    value = value.strip()
+    if not value:
+        raise ValueError("target value cannot be empty")
+    if target_type == "email":
+        if len(value) > 254 or not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", value):
+            raise ValueError("enter a valid email address")
+        return value.lower()
+    if target_type == "ip":
+        try:
+            return str(ipaddress.ip_address(value))
+        except ValueError as exc:
+            raise ValueError("enter a valid IPv4 or IPv6 address") from exc
+    if target_type == "url":
+        parsed = urllib.parse.urlsplit(value)
+        if parsed.scheme not in ("http", "https") or not parsed.hostname:
+            raise ValueError("URL must include http:// or https:// and a hostname")
+        try:
+            parsed.port
+        except ValueError as exc:
+            raise ValueError("URL contains an invalid port") from exc
+        return value
+    if target_type == "domain":
+        domain = value.rstrip(".").lower()
+        try:
+            domain = domain.encode("idna").decode("ascii")
+        except UnicodeError as exc:
+            raise ValueError("enter a valid domain name") from exc
+        if len(domain) > 253 or not re.fullmatch(
+            r"(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}",
+            domain,
+        ):
+            raise ValueError("enter a valid fully-qualified domain name")
+        return domain
+    raise ValueError("unsupported target type")
+
+
 # ------------------------------------------------------------------- CLI --
 
 def cmd_add(args):
+    try:
+        args.value = normalize_target(args.type, args.value)
+    except ValueError as exc:
+        print(f"Invalid target: {exc}", file=sys.stderr)
+        sys.exit(2)
     watchlist = load_watchlist()
-    if any(t["value"].lower() == args.value.lower() for t in watchlist):
+    if any(t["type"] == args.type and t["value"].lower() == args.value.lower() for t in watchlist):
         print(f"Already on watchlist: {args.value}")
         return
     watchlist.append({"type": args.type, "value": args.value, "findings": [], "checked_at": None, "notes": []})
@@ -542,16 +589,45 @@ class DashboardHandler(BaseHTTPRequestHandler):
         self.wfile.write(data)
 
     def update_watchlist(self):
-        length = int(self.headers.get("Content-Length", 0))
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+        except ValueError:
+            self.send_error(400, "Invalid Content-Length")
+            return
+        if length <= 0 or length > 2 * 1024 * 1024:
+            self.send_error(413 if length > 2 * 1024 * 1024 else 400, "Invalid request size")
+            return
         body = self.rfile.read(length)
         try:
             watchlist = json.loads(body)
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, UnicodeDecodeError):
             self.send_error(400, "Invalid JSON")
             return
         if not isinstance(watchlist, list):
             self.send_error(400, "Expected JSON array")
             return
+        if len(watchlist) > 1000:
+            self.send_error(400, "Watchlist cannot contain more than 1000 targets")
+            return
+        seen = set()
+        for item in watchlist:
+            if not isinstance(item, dict) or not isinstance(item.get("type"), str) or not isinstance(item.get("value"), str):
+                self.send_error(400, "Each target must include string type and value fields")
+                return
+            try:
+                normalized = normalize_target(item["type"], item["value"])
+            except ValueError as exc:
+                self.send_error(400, str(exc))
+                return
+            identity = (item["type"], normalized.lower())
+            if identity in seen:
+                self.send_error(400, "Duplicate targets are not allowed")
+                return
+            seen.add(identity)
+            if not isinstance(item.get("findings", []), list) or not isinstance(item.get("notes", []), list):
+                self.send_error(400, "Target findings and notes must be arrays")
+                return
+            item["value"] = normalized
         save_watchlist(watchlist)
         self.send_response(200)
         self.send_header("Content-Type", "application/json")

@@ -1,21 +1,29 @@
 # Security Policy
 
-## Supported Versions
+## Supported versions
 
-Use this section to tell people about which versions of your project are
-currently being supported with security updates.
+Security fixes are provided for the latest revision on the default branch.
+Older revisions are not maintained; users should upgrade to the latest commit.
 
-| Version | Supported          |
-| ------- | ------------------ |
-| 5.1.x   | :white_check_mark: |
-| 5.0.x   | :x:                |
-| 4.0.x   | :white_check_mark: |
-| < 4.0   | :x:                |
+## Reporting a vulnerability
 
-## Reporting a Vulnerability
+Please do not disclose suspected vulnerabilities in public issues.
 
-Use this section to tell people how to report a vulnerability.
+Use GitHub's **Report a vulnerability** feature on this repository's
+Security tab to submit a private report. Include:
 
-Tell them where to go, how often they can expect to get an update on a
-reported vulnerability, what to expect if the vulnerability is accepted or
-declined, etc.
+- A concise description and the affected version or commit.
+- Reproduction steps and the impact you believe is possible.
+- Any suggested mitigation, if known.
+
+The maintainers will acknowledge reports as soon as practical and coordinate
+a fix and disclosure timeline with the reporter. Please allow reasonable time
+for investigation before public disclosure.
+
+## Safe operation
+
+- Run the dashboard server only on trusted local machines. It binds to
+  `127.0.0.1` and is not designed for exposure to an untrusted network.
+- Keep API keys out of source control and restrict access to the local
+  configuration directory.
+- Only monitor assets and accounts you own or are authorized to assess.

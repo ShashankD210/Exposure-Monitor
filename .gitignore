@@ -1,0 +1,16 @@
+# Python-generated files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Local runtime state and secrets
+.config/
+*.pid
+*.log
+.env
+.env.*
+
+# Test and tooling caches
+.pytest_cache/
+.coverage
+htmlcov/
