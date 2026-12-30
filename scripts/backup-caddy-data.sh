@@ -32,16 +32,10 @@ trap cleanup EXIT
 
 if [[ -n "${AGE_RECIPIENT:-}" ]]; then
   docker compose run --rm --no-deps -T --entrypoint sh caddy -c 'tar -czf - -C / data config' | age -r "$AGE_RECIPIENT" > "$tmp_output"
-  age -d "$tmp_output" | tar -tzf - | awk '
-    { p=$0; sub(/^\.\//, "", p); if (p !~ /^(data|config)(\/|$)/ || p ~ /(^|\/)\.\.(\/|$)/ || p ~ /^\//) exit 1; found=1 }
-    END { if (!found) exit 1 }
-  '
+  age -d "$tmp_output" | docker compose run --rm --no-deps -T --entrypoint python exposure-monitor /app/scripts/verify_caddy_backup.py
 else
   docker compose run --rm --no-deps -T --entrypoint sh caddy -c 'tar -czf - -C / data config' > "$tmp_output"
-  tar -tzf "$tmp_output" | awk '
-    { p=$0; sub(/^\.\//, "", p); if (p !~ /^(data|config)(\/|$)/ || p ~ /(^|\/)\.\.(\/|$)/ || p ~ /^\//) exit 1; found=1 }
-    END { if (!found) exit 1 }
-  '
+  docker compose run --rm --no-deps -T --entrypoint python exposure-monitor /app/scripts/verify_caddy_backup.py < "$tmp_output"
 fi
 chmod 600 "$tmp_output"
 mv "$tmp_output" "$output"
