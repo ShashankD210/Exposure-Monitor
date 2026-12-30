@@ -15,6 +15,7 @@ class CliStoragePathTests(unittest.TestCase):
             data_dir = Path(temporary) / "shared-data"
             with mock.patch.dict(os.environ, {"EXPOSURE_DATA_DIR": str(data_dir)}):
                 cli = types.ModuleType("exposure_monitor_cli_test")
+                cli.__file__ = str(ROOT / "exposure-monitor")
                 source = (ROOT / "exposure-monitor").read_text(encoding="utf-8")
                 exec(compile(source, str(ROOT / "exposure-monitor"), "exec"), cli.__dict__)
             self.assertEqual(Path(cli.WATCHLIST_FILE), data_dir / "watchlist.json")
