@@ -193,7 +193,7 @@ docker compose --profile https up --build -d
 
 Caddy terminates TLS and proxies to the internal application service; the application port remains unpublished beyond localhost. Certificate issuance requires a publicly resolvable domain and reachable validation ports. Keep the Caddy data volume backed up because it stores certificate state.
 
-The repository's GitHub CodeQL default setup is enabled. Do not also enable an advanced CodeQL workflow in `.github/workflows`, as GitHub rejects uploads from advanced configuration while default setup is active. CI separately validates Compose and builds the Docker image.
+For scheduled encrypted S3 backups, Prometheus/Alertmanager deployment, external uptime checks, and staging restore drills, see [monitoring/README.md](monitoring/README.md). The host-side systemd timer and S3 uploader are opt-in and require operator-provisioned AWS IAM, bucket, KMS, and age-recipient configuration.\n\nThe repository's GitHub CodeQL default setup is enabled. Do not also enable an advanced CodeQL workflow in `.github/workflows`, as GitHub rejects uploads from advanced configuration while default setup is active. CI separately validates Compose and builds the Docker image.
 
 ### Backup and restore
 

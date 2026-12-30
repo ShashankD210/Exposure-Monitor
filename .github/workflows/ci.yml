@@ -31,7 +31,7 @@ jobs:
       - name: Test backup and restore safety
         run: python -m unittest discover -s tests -p 'test_backup.py' -v
       - name: Validate operational shell scripts
-        run: bash -n scripts/backup-data.sh scripts/restore-data.sh scripts/backup-caddy-data.sh scripts/restore-caddy-data.sh monitoring/uptime-check.sh
+        run: bash -n scripts/backup-data.sh scripts/restore-data.sh scripts/backup-caddy-data.sh scripts/restore-caddy-data.sh scripts/backup-offhost.sh monitoring/uptime-check.sh
       - name: Compile Python modules
         run: python -m py_compile exposure-monitor server.py scripts/backup_data.py scripts/restore_data.py scripts/verify_backup.py scripts/verify_caddy_backup.py
   container:
@@ -42,6 +42,13 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Validate Compose configuration
         run: EXPOSURE_PASSWORD=ci-only-password-not-used-in-production EXPOSURE_DOMAIN=localhost docker compose config --quiet
+      - name: Validate monitoring Compose configuration
+        run: |
+          cp monitoring/prometheus.yml.example monitoring/prometheus.yml
+          cp monitoring/alertmanager.yml.example monitoring/alertmanager.yml
+          printf '%s' 'ci-only-password-not-used-in-production' > monitoring/prometheus_password.txt
+          EXPOSURE_PASSWORD=ci-only-password-not-used-in-production EXPOSURE_DOMAIN=localhost \
+            docker compose -f docker-compose.yml -f monitoring/docker-compose.monitoring.yml --profile monitoring config --quiet
       - name: Build container image
         run: docker build --pull -t exposure-monitor:${{ github.sha }} .
       - name: Smoke test container health and authentication
