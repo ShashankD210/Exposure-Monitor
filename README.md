@@ -123,7 +123,7 @@ The authenticated dashboard and CLI share the same transactional SQLite database
 
 - The dashboard loads targets from `GET /api/watchlist`
 - Adding/removing targets or running checks in the dashboard saves back via `POST /api/watchlist`
-- CLI commands read and write the same JSON file, so changes appear in both interfaces immediately
+- CLI commands read and write the same SQLite database, so changes appear in both interfaces immediately when both processes use the same `EXPOSURE_DATA_DIR`. The CLI honors this variable for watchlist storage while keeping API-key configuration in the user's config directory.
 
 When opened directly as a file (`exposure-monitor.html`), the dashboard runs in standalone mode with in-memory data.
 

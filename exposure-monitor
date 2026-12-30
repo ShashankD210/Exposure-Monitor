@@ -40,7 +40,8 @@ from threading import Lock
 
 CONFIG_DIR = os.path.expanduser("~/.config/exposure-monitor")
 CONFIG_FILE = os.path.join(CONFIG_DIR, "config.json")
-WATCHLIST_FILE = os.path.join(CONFIG_DIR, "watchlist.json")
+WATCHLIST_DIR = os.environ.get("EXPOSURE_DATA_DIR", CONFIG_DIR)
+WATCHLIST_FILE = os.path.join(WATCHLIST_DIR, "watchlist.json")
 SERVER_PID_FILE = os.path.join(CONFIG_DIR, "dashboard.pid")
 SERVER_PORT = 8899
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
