@@ -172,7 +172,7 @@
       <div id="watchlistItems"></div>
     </div>
 
-    <div class="source-toggle" style="display:none">
+    <div class="source-toggle" style="display:none" aria-hidden="true">
       <h3>Data sources</h3>
       <div class="key-row">
         <strong style="color:var(--text)">Have I Been Pwned</strong> — breach &amp; paste disclosures, per-email and per-domain.
@@ -239,9 +239,9 @@ function loadApiBase(){
 function saveKeys(){ /* API keys are server-side only; never persist browser credentials. */ }
 function loadKeys(){ /* API keys are supplied to the authenticated backend via environment variables. */ }
 
-function hasHIBPKey(){ return document.getElementById('apiKey').value.trim().length > 0; }
-function hasShodanKey(){ return document.getElementById('shodanKey').value.trim().length > 0; }
-function hasVTKey(){ return document.getElementById('vtKey').value.trim().length > 0; }
+function hasHIBPKey(){ return false; }
+function hasShodanKey(){ return false; }
+function hasVTKey(){ return false; }
 
 function onKeyChange(){
   saveKeys();
@@ -253,7 +253,7 @@ function onKeyChange(){
     text.textContent = 'Live mode — ' + active.join(' + ') + ' connected';
   } else {
     dot.className = 'sev-dot pending';
-    text.textContent = 'Demo mode — sample data';
+    text.textContent = 'Server mode — provider keys managed securely';
   }
 }
 
@@ -422,7 +422,9 @@ async function runCheck(id){
   if(!apiBase)throw Error('Open this dashboard through the authenticated server.');
   const r=await fetch(apiBase+'/api/check',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({type:t.type,value:t.value})});
   if(!r.ok)throw Error('Server check failed: '+r.status);
-  Object.assign(t,(await r.json()).target); await syncWatchlist();
+  const result=await r.json();
+  Object.assign(t,result.target);
+  await syncWatchlist();
  }catch(err){t.status='pending';t.sourceNotes=[err.message||'Check unavailable'];}
  renderWatchlist();renderMain();
 }

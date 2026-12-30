@@ -36,14 +36,7 @@ Without any keys configured, checks run in **demo mode** with clearly labeled sa
 
 ### HTML dashboard
 
-Open `exposure-monitor.html` in a browser, or serve it locally:
-
-```bash
-./exposure-monitor serve
-# Open http://127.0.0.1:8899
-```
-
-Add an email, domain, URL, or IP, enter optional API keys in the sidebar, and click **Run check**. Use **Download JSON** to export a single target's findings, or **Download Report** to export the full watchlist report as JSON.
+Use the authenticated backend for dashboard access. Copy `.env.example` to `.env`, set `EXPOSURE_PASSWORD` to a random value of at least 16 characters, configure provider keys, then run `python server.py` (or Docker Compose below). Open `http://127.0.0.1:8899`. API credentials are never entered into the browser. The standalone HTML is for demo/offline viewing only. Use **Download JSON** to export a single target's findings, or **Download Report** to export the full watchlist report as JSON.
 
 ### CLI
 
@@ -132,7 +125,7 @@ Stop the running dashboard server.
 
 ## Dashboard integration
 
-The dashboard and CLI share the same watchlist file (`~/.config/exposure-monitor/watchlist.json`). When served via `exposure-monitor serve`:
+The authenticated dashboard and CLI share the same watchlist file (`~/.config/exposure-monitor/watchlist.json`). When served via `python server.py`:
 
 - The dashboard loads targets from `GET /api/watchlist`
 - Adding/removing targets or running checks in the dashboard saves back via `POST /api/watchlist`
@@ -154,17 +147,17 @@ When opened directly as a file (`exposure-monitor.html`), the dashboard runs in 
 ./exposure-monitor watch --interval 120
 ```
 
-**Dashboard server** (run in background or systemd):
+**Dashboard server** (authenticated; run behind a TLS reverse proxy for remote use):
 
 ```bash
-./exposure-monitor serve --port 8899
+python server.py
 ```
 
 **systemd timer** (recommended for production) — create a oneshot service running `exposure-monitor check --all --exit-code` and a `.timer` unit on your preferred schedule.
 
 ## Suggested next steps
 
-- **Slack/webhook alerts**: pipe `report --json` into a script that posts when `severity == "high"`.
+- **Slack/webhook alerts**: set `ALERT_WEBHOOK_URL` in the server environment; alerts are sent for high-severity findings.
 - **Multiple recipients**: keep separate watchlists per team by pointing `XDG_CONFIG_HOME` at different directories.
 - **Commercial paste feeds**: if your org has access to Recorded Future, Flashpoint, or Intel 471, add a `check_*` function following the existing pattern.
 - **Rate limits**: HIBP's free tier is capped; Shodan search burns query credits per call — space out `--all` runs accordingly.
@@ -178,3 +171,13 @@ Docker: copy .env.example to .env, set a long unique password and provider crede
 Server features: authenticated server-side provider proxy; JSONL audit and historical scan records at /api/audit and /api/history; optional Slack-compatible JSON webhook and SMTP alerts; optional recurring scans using EXPOSURE_INTERVAL_MINUTES. The scheduler is intended for a single instance. Use external scheduling and centralized immutable logs for multi-instance/compliance deployments.
 
 Run tests with: python -m unittest discover -s tests -v
+
+
+## Environment and operational hardening
+
+- Set a unique password of at least 16 characters in `EXPOSURE_PASSWORD`; do not commit `.env`.
+- Keep the server bound to localhost unless it is behind a TLS-terminating reverse proxy.
+- The legacy `exposure-monitor serve` command is disabled because it did not enforce dashboard authentication. Use `python server.py`.
+- POST requests reject cross-origin Origin headers. Browser requests should be same-origin.
+- The CLI remains available for local use and stores its API keys with owner-only file permissions.
+- Back up the data directory containing the watchlist, audit trail, and scan history.

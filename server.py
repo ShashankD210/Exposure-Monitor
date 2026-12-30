@@ -12,11 +12,37 @@ HOST=os.environ.get("EXPOSURE_HOST","127.0.0.1"); PORT=int(os.environ.get("EXPOS
 INTERVAL=int(os.environ.get("EXPOSURE_INTERVAL_MINUTES","0"))
 loader=importlib.machinery.SourceFileLoader("monitor_cli",str(ROOT/"exposure-monitor"))
 spec=importlib.util.spec_from_loader(loader.name,loader); monitor=importlib.util.module_from_spec(spec); loader.exec_module(monitor)
+def dashboard_target(item):
+    """Expose a stable dashboard schema while retaining CLI-compatible storage."""
+    result = dict(item)
+    result["status"] = "pending" if not result.get("checked_at") else ("exposed" if result.get("findings") else "clear")
+    result["checkedAt"] = result.get("checked_at")
+    result["sourceNotes"] = result.get("notes") or []
+    result.setdefault("id", abs(hash((result.get("type"), result.get("value")))) % 2147483647)
+    result.setdefault("findings", [])
+    return result
+
+def storage_target(item):
+    result = dict(item)
+    result["checked_at"] = result.pop("checkedAt", result.get("checked_at", None))
+    result["notes"] = result.pop("sourceNotes", result.get("notes", [])) or []
+    result.pop("status", None)
+    return result
+
 def read_list():
- try:return json.loads((DATA/"watchlist.json").read_text())
- except (OSError,ValueError):return []
+    try:
+        rows = json.loads((DATA / "watchlist.json").read_text())
+        return [dashboard_target(x) for x in rows if isinstance(x, dict)]
+    except (OSError, ValueError):
+        return []
+
 def write_list(items):
- DATA.mkdir(parents=True,exist_ok=True); p=DATA/"watchlist.json.tmp";p.write_text(json.dumps(items,indent=2));os.chmod(p,0o600);p.replace(DATA/"watchlist.json")
+    DATA.mkdir(parents=True, exist_ok=True)
+    stored = [storage_target(x) for x in items]
+    p = DATA / "watchlist.json.tmp"
+    p.write_text(json.dumps(stored, indent=2))
+    os.chmod(p, 0o600)
+    p.replace(DATA / "watchlist.json")
 def append(name,obj):
  DATA.mkdir(parents=True,exist_ok=True);p=DATA/name
  with p.open("a") as f:f.write(json.dumps(obj)+"\n")
@@ -46,7 +72,7 @@ def notify(t):
   except Exception as ex:audit("email_alert_failed",t["value"],str(ex)[:200])
 def check(t):
  r=monitor.run_check(dict(t),config());r["last_checked_epoch"]=int(time.time())
- append("history.jsonl",{"at":datetime.now(timezone.utc).isoformat(),"target":r});audit("check",r["value"],len(r.get("findings",[])));notify(r);return r
+ append("history.jsonl",{"at":datetime.now(timezone.utc).isoformat(),"target":r});audit("check",r["value"],len(r.get("findings",[])));notify(r);return dashboard_target(r)
 class Handler(SimpleHTTPRequestHandler):
  def __init__(self,*a,**k):super().__init__(*a,directory=str(ROOT),**k)
  def auth(self):
@@ -56,7 +82,7 @@ class Handler(SimpleHTTPRequestHandler):
    self.send_response(401);self.send_header("WWW-Authenticate",'Basic realm="Exposure Monitor"');self.send_header("Content-Length","0");self.end_headers();return False
   return True
  def reply(self,status,obj):
-  b=json.dumps(obj).encode();self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
+  b=json.dumps(obj).encode();self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff");self.send_header("Referrer-Policy","no-referrer");self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
  def do_GET(self):
   if not self.auth():return
   if self.path=="/api/watchlist":return self.reply(200,read_list())
@@ -69,6 +95,11 @@ class Handler(SimpleHTTPRequestHandler):
   super().do_GET()
  def do_POST(self):
   if not self.auth():return
+  origin=self.headers.get("Origin")
+  host=self.headers.get("Host","")
+  if origin:
+   from urllib.parse import urlsplit
+   if urlsplit(origin).netloc.lower()!=host.lower():return self.send_error(403,"Cross-origin request rejected")
   try:
    n=int(self.headers.get("Content-Length","0"))
    if n<1 or n>2097152:return self.send_error(413)
@@ -100,9 +131,10 @@ def scheduler():
   for i,t in enumerate(items):
    try:items[i]=check(t)
    except Exception as ex:audit("scheduled_check_failed",t.get("value"),str(ex)[:200])
-  write_list(items);time.sleep(INTERVAL*60)
+  if items:write_list(items)
+  time.sleep(max(5,INTERVAL*60))
 def main():
- if not PASSWORD:raise SystemExit("Set a strong EXPOSURE_PASSWORD before starting.")
+ if not PASSWORD or len(PASSWORD)<16:raise SystemExit("Set EXPOSURE_PASSWORD to at least 16 characters before starting.")
  DATA.mkdir(parents=True,exist_ok=True)
  if INTERVAL>0:threading.Thread(target=scheduler,daemon=True).start()
  print("Authenticated dashboard at http://%s:%s"%(HOST,PORT))

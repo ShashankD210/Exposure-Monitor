@@ -639,6 +639,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
 
 def cmd_serve(args):
+    raise SystemExit("The legacy unauthenticated dashboard server has been disabled. Configure EXPOSURE_PASSWORD and run: python server.py")
     ensure_config_dir()
     pid = get_server_pid()
     if pid and os.path.exists(f"/proc/{pid}"):
