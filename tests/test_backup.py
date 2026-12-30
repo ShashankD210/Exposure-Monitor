@@ -22,7 +22,7 @@ class BackupRestoreTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as source:
             root = Path(source)
             (root / "watchlist.json").write_text('[{"type":"domain","value":"example.com"}]')
-            (root / "audit.jsonl").write_text('{"action":"check"}\\n')
+            (root / "audit.jsonl").write_text('{"action":"check"}\n')
             archive = io.BytesIO(); write_backup(archive, root); archive.seek(0)
             self.assertTrue(verify_backup(archive))
 
