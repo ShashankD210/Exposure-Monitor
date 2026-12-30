@@ -210,6 +210,15 @@
       <p class="no-target">Nothing selected yet. Add a target on the left, then click it to view its exposure report.</p>
     </div>
 
+    <section style="margin-top:28px;border-top:1px solid var(--line);padding-top:18px;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:12px;">
+        <h2 style="font-family:'Fraunces',serif;font-size:20px;font-weight:500;">Exposure history</h2>
+        <button class="btn-ghost" onclick="loadHistory()">Refresh trend</button>
+      </div>
+      <p class="key-row" style="margin:8px 0;">Historical scan snapshots are stored by the authenticated backend.</p>
+      <div id="historyTrend" class="no-target">Select “Refresh trend” to load recorded scan history.</div>
+    </section>
+
     <div class="disclaimer">
       Findings reflect what's indexed by the connected source at the time of the check, not real-time dark-web activity. Treat every result as a lead to verify, not a confirmed compromise — false positives happen, especially with common names or shared domains. For anything that looks like a live credential exposure, rotate the affected passwords and enable MFA before investigating further.
     </div>
@@ -684,6 +693,21 @@ function hashCode(str){
   return Math.abs(h);
 }
 
+async function loadHistory(){
+ const el=document.getElementById('historyTrend');
+ if(!apiBase){el.textContent='Open the authenticated server dashboard to view history.';return;}
+ el.textContent='Loading history…';
+ try{
+  const res=await fetch(apiBase+'/api/history'); if(!res.ok)throw Error('History request failed: '+res.status);
+  const rows=await res.json(); const target=targets.find(x=>x.id===activeId);
+  const values=rows.filter(x=>!target||(x.target.type===target.type&&x.target.value===target.value)).slice(-20);
+  if(!values.length){el.textContent='No historical scans recorded yet.';return;}
+  const nums=values.map(x=>(x.target.findings||[]).length), max=Math.max(1,...nums), width=600, height=150, step=width/nums.length;
+  const bars=nums.map((n,i)=>'<rect x="'+(i*step+3)+'" y="'+(height-(n/max)*(height-24))+'" width="'+Math.max(3,step-6)+'" height="'+((n/max)*(height-24))+'" rx="2" fill="#4FBFA8"><title>'+n+' findings</title></rect>').join('');
+  const labels=values.map((x,i)=>'<text x="'+(i*step+step/2)+'" y="'+(height-3)+'" text-anchor="middle" font-size="9" fill="#7C8896">'+(i+1)+'</text>').join('');
+  el.innerHTML='<div class="key-row">'+values.length+' recent scans · bars show finding count per scan</div><svg viewBox="0 0 '+width+' '+height+'" role="img" aria-label="Historical findings per scan" style="width:100%;max-width:700px;height:auto;margin-top:10px;">'+bars+labels+'</svg>';
+ }catch(err){el.textContent=err.message||'History unavailable';}
+}
 function downloadJson(id){
   const t = targets.find(x => x.id === id);
   if(!t) return;
