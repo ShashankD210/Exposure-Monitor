@@ -67,7 +67,9 @@ class ServerSchemaTests(unittest.TestCase):
  def test_auth_failure_tracking_is_bounded(self):
   from unittest import mock
   old=server.AUTH_FAILURE_MAX_CLIENTS
+  old_password=server.PASSWORD
   old_failures=dict(server.AUTH_FAILURES)
+  server.PASSWORD="test-password-with-more-than-16"
   server.AUTH_FAILURE_MAX_CLIENTS=2
   server.AUTH_FAILURES.clear()
   try:
@@ -82,6 +84,7 @@ class ServerSchemaTests(unittest.TestCase):
    self.assertLessEqual(len(server.AUTH_FAILURES),2)
   finally:
    server.AUTH_FAILURE_MAX_CLIENTS=old
+   server.PASSWORD=old_password
    server.AUTH_FAILURES.clear()
    server.AUTH_FAILURES.update(old_failures)
 
