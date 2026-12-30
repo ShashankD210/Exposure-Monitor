@@ -22,35 +22,59 @@ class AlertDeliveryRetryTests(unittest.TestCase):
         server.DATA = self.previous_data
         self.tmp.cleanup()
 
-    def test_failed_webhook_is_not_marked_sent_and_can_retry(self):
-        target = {
-            "type": "domain",
-            "value": "example.com",
-            "findings": [{"severity": "high", "title": "Exposure"}],
-        }
+    def target(self, value="example.com"):
+        return {"type": "domain", "value": value, "findings": [{"severity": "high", "title": "Exposure"}]}
+
+    def test_failed_webhook_is_persisted_and_retried_after_backoff(self):
+        target = self.target()
         with mock.patch.dict(os.environ, {"ALERT_WEBHOOK_URL": "https://alerts.invalid/hook", "ALERT_EMAIL_TO": ""}):
-            with mock.patch.object(server.urllib.request, "urlopen", side_effect=[OSError("temporary outage"), mock.MagicMock()]) as send:
+            with mock.patch.object(server.urllib.request, "urlopen", side_effect=OSError("temporary outage")) as send:
                 server.notify(target)
-                state_path = server.DATA / "alert_state.json"
-                if state_path.exists():
-                    state = json.loads(state_path.read_text())
-                    self.assertNotIn("webhook", state.get("domain:example.com", {}))
-                server.notify(target)
-                self.assertEqual(send.call_count, 2)
-                state = json.loads(state_path.read_text())
+                path = server.DATA / "alert_queue.json"
+                queued = json.loads(path.read_text())
+                self.assertEqual(queued[0]["status"], "pending")
+                self.assertEqual(queued[0]["attempts"], 1)
+                due = queued[0]["next_attempt_at"]
+                server.process_alert_queue(now=due - 1)
+                self.assertEqual(send.call_count, 1)
+                with mock.patch.object(server.urllib.request, "urlopen", return_value=mock.MagicMock()) as retry:
+                    server.process_alert_queue(now=due)
+                    self.assertEqual(retry.call_count, 1)
+                queued = json.loads(path.read_text())
+                self.assertEqual(queued[0]["status"], "sent")
+                state = json.loads((server.DATA / "alert_state.json").read_text())
                 self.assertEqual(state["domain:example.com"]["webhook"], server.alert_fingerprint(target["findings"]))
 
     def test_successful_webhook_remains_deduplicated(self):
-        target = {
-            "type": "domain",
-            "value": "example.org",
-            "findings": [{"severity": "high", "title": "Exposure"}],
-        }
+        target = self.target("example.org")
         with mock.patch.dict(os.environ, {"ALERT_WEBHOOK_URL": "https://alerts.invalid/hook", "ALERT_EMAIL_TO": ""}):
             with mock.patch.object(server.urllib.request, "urlopen", return_value=mock.MagicMock()) as send:
                 server.notify(target)
                 server.notify(target)
                 self.assertEqual(send.call_count, 1)
+
+    def test_retry_exhaustion_moves_entry_to_dead_letter(self):
+        target = self.target("example.net")
+        with mock.patch.dict(os.environ, {"ALERT_WEBHOOK_URL": "https://alerts.invalid/hook", "ALERT_EMAIL_TO": ""}):
+            with mock.patch.object(server.urllib.request, "urlopen", side_effect=OSError("offline")):
+                server.notify(target)
+                queue = json.loads((server.DATA / "alert_queue.json").read_text())
+                entry = queue[0]
+                for _ in range(7):
+                    server.process_alert_queue(now=entry["next_attempt_at"])
+                    entry = json.loads((server.DATA / "alert_queue.json").read_text())[0]
+                self.assertEqual(entry["status"], "dead")
+                self.assertEqual(entry["attempts"], 8)
+
+    def test_queue_is_private_and_deduplicates_pending_fingerprint(self):
+        target = self.target("example.edu")
+        with mock.patch.dict(os.environ, {"ALERT_WEBHOOK_URL": "https://alerts.invalid/hook", "ALERT_EMAIL_TO": ""}):
+            with mock.patch.object(server.urllib.request, "urlopen", side_effect=OSError("offline")):
+                server.notify(target)
+                server.notify(target)
+        path = server.DATA / "alert_queue.json"
+        self.assertEqual(len(json.loads(path.read_text())), 1)
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
 
 if __name__ == "__main__":

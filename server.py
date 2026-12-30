@@ -70,48 +70,129 @@ def alert_fingerprint(high):
  canonical=json.dumps(stable,sort_keys=True,separators=(',',':')).encode()
  return hashlib.sha256(canonical).hexdigest()
 
-def notify(t):
- high=[x for x in t.get('findings',[]) if x.get('severity')=='high']
- if not high:return
- target=str(t['type'])+':'+str(t['value'])
- fingerprint=alert_fingerprint(high)
- payload=json.dumps({'text':'Exposure Monitor high-severity finding: '+t['value'],'target':t,'findings':high}).encode()
- with DATA_LOCK:
-  try:state=json.loads((DATA/'alert_state.json').read_text())
-  except (OSError,ValueError):state={}
-  sent=state.get(target,{})
-  url=os.getenv('ALERT_WEBHOOK_URL','')
-  if url and sent.get('webhook')!=fingerprint:
-   try:
-    req=urllib.request.Request(url,data=payload,headers={'Content-Type':'application/json'})
-    urllib.request.urlopen(req,timeout=10).close()
-    state.setdefault(target,{})['webhook']=fingerprint
-    audit('webhook_alert_sent',t['value'])
-   except Exception as ex:audit('webhook_alert_failed',t['value'],str(ex)[:200])
-  recipient=os.getenv('ALERT_EMAIL_TO','')
-  if recipient and sent.get('email')!=fingerprint:
-   try:
+def _read_alert_queue():
+    try:
+        rows = json.loads((DATA / "alert_queue.json").read_text())
+        return rows if isinstance(rows, list) else []
+    except (OSError, ValueError):
+        return []
+
+def _write_alert_queue(rows):
+    DATA.mkdir(parents=True, exist_ok=True)
+    path = DATA / "alert_queue.json.tmp"
+    with path.open("w") as stream:
+        json.dump(rows[-5000:], stream, indent=2)
+        stream.flush()
+        os.fsync(stream.fileno())
+    os.chmod(path, 0o600)
+    path.replace(DATA / "alert_queue.json")
+
+def _send_alert(channel, entry):
+    payload = entry["payload"]
+    if channel == "webhook":
+        req = urllib.request.Request(entry["destination"], data=payload.encode(), headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(req, timeout=10) as response:
+            response.read(1)
+        return
     import smtplib
     from email.message import EmailMessage
-    m=EmailMessage();m['Subject']='Exposure Monitor alert: '+t['value'];m['From']=os.getenv('SMTP_FROM','exposure-monitor@localhost');m['To']=recipient;m.set_content(payload.decode())
-    use_starttls=os.getenv('SMTP_STARTTLS','true').strip().lower() not in ('0','false','no','off')
-    smtp_user=os.getenv('SMTP_USERNAME','')
-    if smtp_user and not use_starttls:raise ValueError("SMTP authentication requires STARTTLS")
-    with smtplib.SMTP(os.getenv('SMTP_HOST','localhost'),int(os.getenv('SMTP_PORT','25')),timeout=10) as smtp:
-     smtp.ehlo()
-     if use_starttls:
-      import ssl
-      smtp.starttls(context=ssl.create_default_context())
-      smtp.ehlo()
-     if smtp_user:smtp.login(smtp_user,os.getenv('SMTP_PASSWORD',''))
-     smtp.send_message(m)
-    state.setdefault(target,{})['email']=fingerprint
-    audit('email_alert_sent',t['value'])
-   except Exception as ex:audit('email_alert_failed',t['value'],str(ex)[:200])
-  if state:
-   p=DATA/'alert_state.json.tmp'
-   with p.open('w') as f:f.write(json.dumps(state,indent=2));f.flush();os.fsync(f.fileno())
-   os.chmod(p,0o600);p.replace(DATA/'alert_state.json')
+    message = EmailMessage()
+    message["Subject"] = "Exposure Monitor alert: " + entry["target_value"]
+    message["From"] = os.getenv("SMTP_FROM", "exposure-monitor@localhost")
+    message["To"] = entry["destination"]
+    message.set_content(payload)
+    use_starttls = os.getenv("SMTP_STARTTLS", "true").strip().lower() not in ("0", "false", "no", "off")
+    smtp_user = os.getenv("SMTP_USERNAME", "")
+    if smtp_user and not use_starttls:
+        raise ValueError("SMTP authentication requires STARTTLS")
+    with smtplib.SMTP(os.getenv("SMTP_HOST", "localhost"), int(os.getenv("SMTP_PORT", "25")), timeout=10) as smtp:
+        smtp.ehlo()
+        if use_starttls:
+            import ssl
+            smtp.starttls(context=ssl.create_default_context())
+            smtp.ehlo()
+        if smtp_user:
+            smtp.login(smtp_user, os.getenv("SMTP_PASSWORD", ""))
+        smtp.send_message(message)
+
+def process_alert_queue(now=None):
+    """Deliver due outbox entries and persist bounded exponential retry state."""
+    now = int(time.time()) if now is None else int(now)
+    with DATA_LOCK:
+        queue = _read_alert_queue()
+        state_path = DATA / "alert_state.json"
+        try:
+            state = json.loads(state_path.read_text())
+            if not isinstance(state, dict):
+                state = {}
+        except (OSError, ValueError):
+            state = {}
+        changed = False
+        for entry in queue:
+            if entry.get("status") != "pending" or int(entry.get("next_attempt_at", 0)) > now:
+                continue
+            try:
+                _send_alert(entry["channel"], entry)
+                state.setdefault(entry["target"], {})[entry["channel"]] = entry["fingerprint"]
+                entry["status"] = "sent"
+                entry["sent_at"] = now
+                entry.pop("last_error", None)
+                audit(entry["channel"] + "_alert_sent", entry["target_value"])
+            except Exception as ex:
+                entry["attempts"] = int(entry.get("attempts", 0)) + 1
+                entry["last_error"] = type(ex).__name__
+                if entry["attempts"] >= 8:
+                    entry["status"] = "dead"
+                    audit("alert_delivery_dead_letter", entry["target_value"], entry["channel"])
+                else:
+                    delay = min(3600, 30 * (2 ** (entry["attempts"] - 1)))
+                    entry["next_attempt_at"] = now + delay
+                    audit(entry["channel"] + "_alert_retry_scheduled", entry["target_value"], delay)
+            changed = True
+        if changed:
+            _write_alert_queue(queue)
+            path = DATA / "alert_state.json.tmp"
+            with path.open("w") as stream:
+                json.dump(state, stream, indent=2)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.chmod(path, 0o600)
+            path.replace(state_path)
+
+def notify(t):
+    high = [item for item in t.get("findings", []) if item.get("severity") == "high"]
+    if not high:
+        process_alert_queue()
+        return
+    target = str(t["type"]) + ":" + str(t["value"])
+    fingerprint = alert_fingerprint(high)
+    payload = json.dumps({"text": "Exposure Monitor high-severity finding: " + t["value"], "target": t, "findings": high})
+    with DATA_LOCK:
+        try:
+            state = json.loads((DATA / "alert_state.json").read_text())
+            if not isinstance(state, dict):
+                state = {}
+        except (OSError, ValueError):
+            state = {}
+        sent = state.get(target, {})
+        queue = _read_alert_queue()
+        destinations = {"webhook": os.getenv("ALERT_WEBHOOK_URL", ""), "email": os.getenv("ALERT_EMAIL_TO", "")}
+        for channel, destination in destinations.items():
+            if not destination or sent.get(channel) == fingerprint:
+                continue
+            exists = any(item.get("target") == target and item.get("channel") == channel and item.get("fingerprint") == fingerprint and item.get("status") in ("pending", "sent") for item in queue)
+            if not exists:
+                queue.append({
+                    "id": hashlib.sha256((target + channel + fingerprint).encode()).hexdigest(),
+                    "target": target, "target_value": str(t["value"]), "channel": channel,
+                    "destination": destination, "fingerprint": fingerprint, "payload": payload,
+                    "status": "pending", "attempts": 0, "created_at": int(time.time()),
+                    "next_attempt_at": int(time.time())
+                })
+        if queue:
+            _write_alert_queue(queue)
+    process_alert_queue()
+
 def check(t):
  r=monitor.run_check(dict(t),config());r["last_checked_epoch"]=int(time.time())
  append("history.jsonl",{"at":datetime.now(timezone.utc).isoformat(),"target":r});audit("check",r["value"],len(r.get("findings",[])));notify(r);return dashboard_target(r)
@@ -236,6 +317,7 @@ def scheduler():
     key=(t.get("type"),t.get("value"))
     if key in updates:current[i]=updates[key]
    if current:write_list(current)
+  process_alert_queue()
   SCHEDULER_LAST_SUCCESS=int(time.time())
   time.sleep(max(5,INTERVAL*60))
 def main():
