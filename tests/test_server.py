@@ -35,6 +35,20 @@ class ServerSchemaTests(unittest.TestCase):
   self.assertEqual(result[0]["value"],"example.com")
   self.assertEqual(result[0]["status"],"pending")
 
+ def test_corrupt_watchlist_fails_closed_without_overwriting_source(self):
+  path=server.DATA/"watchlist.json"
+  path.write_text("{not valid json")
+  with self.assertRaises(server.WatchlistStorageError):
+   server.read_list()
+  with self.assertRaises(server.WatchlistStorageError):
+   server.write_list([{"type":"domain","value":"replacement.example"}])
+  self.assertEqual(path.read_text(),"{not valid json")
+
+ def test_invalid_watchlist_structure_fails_closed(self):
+  (server.DATA/"watchlist.json").write_text('{"unexpected":"object"}')
+  with self.assertRaises(server.WatchlistStorageError):
+   server.read_list()
+
  def test_head_checks_authentication_first(self):
   from unittest import mock
   handler=object.__new__(server.Handler)
@@ -144,6 +158,13 @@ class ReadinessTests(unittest.TestCase):
   result=server.readiness_status()
   self.assertFalse(result["ready"])
   self.assertFalse(result["storage_writable"])
+
+ def test_readiness_fails_when_watchlist_is_corrupt(self):
+  (server.DATA/"watchlist.json").write_text("{broken")
+  result=server.readiness_status()
+  self.assertFalse(result["ready"])
+  self.assertTrue(result["storage_writable"])
+  self.assertFalse(result["watchlist_readable"])
  def test_scheduler_health_detects_stale_heartbeat_without_failing_storage_readiness(self):
   server.SCHEDULER_LAST_SUCCESS=1
   result=server.readiness_status()

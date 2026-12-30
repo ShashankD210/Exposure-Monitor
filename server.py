@@ -39,13 +39,26 @@ def storage_target(item):
     result.pop("status", None)
     return result
 
+class WatchlistStorageError(RuntimeError):
+    """Raised when persisted watchlist data exists but cannot be safely read."""
+
+
 def read_list():
     with DATA_LOCK:
+        path = DATA / "watchlist.json"
         try:
-            rows = json.loads((DATA / "watchlist.json").read_text())
-            return [dashboard_target(x) for x in rows if isinstance(x, dict)]
-        except (OSError, ValueError):
+            raw = path.read_text(encoding="utf-8")
+        except FileNotFoundError:
             return []
+        except OSError as exc:
+            raise WatchlistStorageError("watchlist storage cannot be read") from exc
+        try:
+            rows = json.loads(raw)
+        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
+            raise WatchlistStorageError("watchlist JSON is corrupt; restore a known-good backup before writing") from exc
+        if not isinstance(rows, list) or any(not isinstance(item, dict) for item in rows):
+            raise WatchlistStorageError("watchlist data has an invalid structure; restore a known-good backup before writing")
+        return [dashboard_target(item) for item in rows]
 
 def write_list(items):
     with DATA_LOCK:
@@ -311,6 +324,13 @@ class Handler(SimpleHTTPRequestHandler):
 def readiness_status():
     """Return storage readiness and scheduler liveness without exposing paths."""
     writable = DATA.is_dir() and os.access(DATA, os.W_OK)
+    watchlist_ok = True
+    if writable:
+        try:
+            read_list()
+        except WatchlistStorageError:
+            watchlist_ok = False
+    storage_ready = writable and watchlist_ok
     scheduler_enabled = INTERVAL > 0
     last_success = SCHEDULER_LAST_SUCCESS
     age = None if last_success is None else max(0, int(time.time()) - last_success)
@@ -320,8 +340,9 @@ def readiness_status():
         age is not None and age <= stale_after
     )
     return {
-        "ready": writable,
+        "ready": storage_ready,
         "storage_writable": writable,
+        "watchlist_readable": watchlist_ok,
         "scheduler_enabled": scheduler_enabled,
         "scheduler_healthy": scheduler_healthy,
         "scheduler_last_success": last_success,
