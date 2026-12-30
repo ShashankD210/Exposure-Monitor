@@ -344,18 +344,44 @@ def scheduler():
   process_alert_queue()
   SCHEDULER_LAST_SUCCESS=int(time.time())
   time.sleep(max(5,INTERVAL*60))
+def bounded_int_env(name, default, minimum, maximum):
+    """Read a bounded integer setting with an actionable startup error."""
+    raw = os.getenv(name, str(default))
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        raise SystemExit("%s must be an integer between %s and %s." % (name, minimum, maximum))
+    if not minimum <= value <= maximum:
+        raise SystemExit("%s must be an integer between %s and %s." % (name, minimum, maximum))
+    return value
+
+
 def main():
  if not PASSWORD or len(PASSWORD)<16:raise SystemExit("Set EXPOSURE_PASSWORD to at least 16 characters before starting.")
  if INTERVAL<0:raise SystemExit("EXPOSURE_INTERVAL_MINUTES cannot be negative.")
+ retry_poll_seconds = bounded_int_env("ALERT_RETRY_POLL_SECONDS", 15, 1, 300)
  DATA.mkdir(parents=True,exist_ok=True)
- retry_poll_seconds = max(1, min(300, int(os.getenv("ALERT_RETRY_POLL_SECONDS", "15"))))
  retry_stop = threading.Event()
- threading.Thread(target=alert_retry_worker,args=(retry_stop,retry_poll_seconds),daemon=True,name="alert-retry-worker").start()
+ retry_thread = threading.Thread(target=alert_retry_worker,args=(retry_stop,retry_poll_seconds),daemon=True,name="alert-retry-worker")
+ retry_thread.start()
  LOGGER.info('alert_retry_worker_started poll_seconds=%s',retry_poll_seconds)
  if INTERVAL>0:
   LOGGER.info('scheduler_started interval_minutes=%s',INTERVAL)
   threading.Thread(target=scheduler,daemon=True).start()
  LOGGER.info('server_start host=%s port=%s data_dir=%s',HOST,PORT,DATA)
  print("Authenticated dashboard at http://%s:%s"%(HOST,PORT))
- ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
+ httpd = ThreadingHTTPServer((HOST,PORT),Handler)
+ try:
+  httpd.serve_forever()
+ except KeyboardInterrupt:
+  LOGGER.info("server_shutdown_requested")
+ finally:
+  httpd.shutdown()
+  httpd.server_close()
+  retry_stop.set()
+  retry_thread.join(timeout=12)
+  if retry_thread.is_alive():
+   LOGGER.warning("alert_retry_worker_shutdown_timeout")
+  else:
+   LOGGER.info("alert_retry_worker_stopped")
 if __name__=="__main__":main()

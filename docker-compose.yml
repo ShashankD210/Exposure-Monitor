@@ -18,6 +18,7 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM: ${SMTP_FROM:-exposure-monitor@localhost}
       EXPOSURE_INTERVAL_MINUTES: ${EXPOSURE_INTERVAL_MINUTES:-0}
+      ALERT_RETRY_POLL_SECONDS: ${ALERT_RETRY_POLL_SECONDS:-15}
     volumes:
       - exposure-data:/data
     restart: unless-stopped

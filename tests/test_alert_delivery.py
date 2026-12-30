@@ -101,3 +101,14 @@ class AlertDeliveryRetryTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+    def test_bounded_integer_environment_validation(self):
+        with mock.patch.dict(os.environ, {"ALERT_RETRY_POLL_SECONDS": "45"}):
+            self.assertEqual(server.bounded_int_env("ALERT_RETRY_POLL_SECONDS", 15, 1, 300), 45)
+        with mock.patch.dict(os.environ, {"ALERT_RETRY_POLL_SECONDS": "bad"}):
+            with self.assertRaisesRegex(SystemExit, "must be an integer"):
+                server.bounded_int_env("ALERT_RETRY_POLL_SECONDS", 15, 1, 300)
+        with mock.patch.dict(os.environ, {"ALERT_RETRY_POLL_SECONDS": "301"}):
+            with self.assertRaisesRegex(SystemExit, "between 1 and 300"):
+                server.bounded_int_env("ALERT_RETRY_POLL_SECONDS", 15, 1, 300)
+
