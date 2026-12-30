@@ -26,12 +26,21 @@ class ServerSchemaTests(unittest.TestCase):
   self.assertEqual(stored["checked_at"],"now")
   self.assertEqual(stored["notes"],["warning"])
   self.assertNotIn("status",stored)
+ def test_dashboard_id_is_stable(self):
+  item={"type":"domain","value":"example.com"}
+  self.assertEqual(server.dashboard_target(item)["id"],server.dashboard_target(dict(item))["id"])
  def test_write_read_watchlist(self):
   server.write_list([{"type":"domain","value":"example.com","status":"pending","findings":[]}])
   result=server.read_list()
   self.assertEqual(result[0]["value"],"example.com")
   self.assertEqual(result[0]["status"],"pending")
 
+ def test_head_checks_authentication_first(self):
+  from unittest import mock
+  handler=object.__new__(server.Handler)
+  with mock.patch.object(server.Handler,"auth",return_value=False) as auth:
+   handler.do_HEAD()
+   auth.assert_called_once_with()
  def test_authentication_rate_limit(self):
   from unittest import mock
   old_password=server.PASSWORD
