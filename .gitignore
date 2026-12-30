@@ -24,3 +24,8 @@ backups/
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
+
+# Local monitoring configuration and credentials
+monitoring/prometheus.yml
+monitoring/alertmanager.yml
+monitoring/prometheus_password.txt

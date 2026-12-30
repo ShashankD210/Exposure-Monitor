@@ -1,0 +1,11 @@
+[Unit]
+Description=Daily encrypted Exposure Monitor off-host backup schedule
+
+[Timer]
+OnCalendar=*-*-* 02:20:00 UTC
+RandomizedDelaySec=10m
+Persistent=true
+Unit=exposure-monitor-backup.service
+
+[Install]
+WantedBy=timers.target
