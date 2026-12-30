@@ -162,7 +162,7 @@ Run the dashboard through server.py (not by opening the HTML file directly). Pro
 
 Docker: copy .env.example to .env, set a long unique password and provider credentials, then run docker compose up --build -d. Compose binds to localhost; use a TLS reverse proxy before remote access.
 
-Server features: authenticated server-side provider proxy; JSONL audit and historical scan records at /api/audit and /api/history; optional Slack-compatible JSON webhook and SMTP alerts; optional recurring scans using EXPOSURE_INTERVAL_MINUTES. High-severity notifications are deduplicated by target, channel, and finding fingerprint; a changed finding can trigger a new alert. Deduplication state is persisted in `alert_state.json`. Watchlist and audit/history writes are protected by an in-process lock and atomic watchlist replacement. The scheduler merges completed scan results into the latest watchlist so concurrent dashboard edits are not overwritten. The scheduler is still intended for a single server instance; use external scheduling and centralized immutable logs for multi-instance/compliance deployments.
+Server features: authenticated server-side provider proxy; JSONL audit and historical scan records at /api/audit and /api/history; optional Slack-compatible JSON webhook and SMTP alerts (STARTTLS enabled by default); optional recurring scans using EXPOSURE_INTERVAL_MINUTES. High-severity notifications are deduplicated by target, channel, and finding fingerprint; a changed finding can trigger a new alert. Deduplication state is persisted in `alert_state.json`. Watchlist and audit/history writes are protected by an in-process lock and atomic watchlist replacement. The scheduler merges completed scan results into the latest watchlist so concurrent dashboard edits are not overwritten. The scheduler is still intended for a single server instance; use external scheduling and centralized immutable logs for multi-instance/compliance deployments.
 
 Run tests with: python -m unittest discover -s tests -v
 
@@ -177,4 +177,7 @@ Run tests with: python -m unittest discover -s tests -v
 - Responses include anti-framing, MIME-sniffing, referrer, permissions, and Content Security Policy headers; authenticated content is marked `no-store`.
 - Watchlist IDs are deterministic across restarts. Keep one server instance per data directory; use external coordination before running multiple replicas.
 - The CLI remains available for local use and stores its API keys with owner-only file permissions.
-- Back up the data directory containing the watchlist, audit trail, scan history, and `alert_state.json` (notification deduplication state).
+- Back up the data directory containing the watchlist, audit trail, scan history, and `alert_state.json` (notification deduplication state). Restore-test backups periodically.
+- Docker Compose runs with a read-only container root, dropped Linux capabilities, no-new-privileges, a bounded PID count, and rotated container logs. The persistent `/data` volume remains writable.
+- SMTP uses STARTTLS by default, including for relays that do not require SMTP authentication. Set `SMTP_STARTTLS=false` only for a trusted local relay; SMTP authentication is refused when STARTTLS is disabled.
+- Login-throttle tracking is capped to prevent unbounded memory growth from many distinct source IPs.

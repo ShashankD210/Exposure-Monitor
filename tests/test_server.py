@@ -64,6 +64,37 @@ class ServerSchemaTests(unittest.TestCase):
     changed={"type":"domain","value":"example.com","findings":[{"severity":"high","title":"Exposure","detail":"New evidence"}]}
     server.notify(changed)
     self.assertEqual(send.call_count,2)
+ def test_auth_failure_tracking_is_bounded(self):
+  from unittest import mock
+  old=server.AUTH_FAILURE_MAX_CLIENTS
+  old_failures=dict(server.AUTH_FAILURES)
+  server.AUTH_FAILURE_MAX_CLIENTS=2
+  server.AUTH_FAILURES.clear()
+  try:
+   handler=object.__new__(server.Handler)
+   handler.headers={}
+   handler.send_response=mock.Mock()
+   handler.send_header=mock.Mock()
+   handler.end_headers=mock.Mock()
+   for ip in ("192.0.2.1","192.0.2.2","192.0.2.3"):
+    handler.client_address=(ip,1234)
+    handler.auth()
+   self.assertLessEqual(len(server.AUTH_FAILURES),2)
+  finally:
+   server.AUTH_FAILURE_MAX_CLIENTS=old
+   server.AUTH_FAILURES.clear()
+   server.AUTH_FAILURES.update(old_failures)
+
+ def test_smtp_uses_starttls_without_authentication(self):
+  from unittest import mock
+  import smtplib
+  with mock.patch.dict(os.environ,{"ALERT_EMAIL_TO":"ops@example.com","SMTP_HOST":"mail.example.com","SMTP_STARTTLS":"true","SMTP_USERNAME":"","ALERT_WEBHOOK_URL":""}):
+   with mock.patch.object(smtplib,"SMTP") as smtp_cls:
+    smtp=smtp_cls.return_value.__enter__.return_value
+    server.notify({"type":"domain","value":"example.com","findings":[{"severity":"high","title":"Exposure"}]})
+    smtp.starttls.assert_called_once()
+    smtp.send_message.assert_called_once()
+
  def test_authentication_rate_limit(self):
   from unittest import mock
   old_password=server.PASSWORD

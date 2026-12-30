@@ -14,6 +14,7 @@ AUTH_LOCK=threading.Lock()
 AUTH_FAILURES={}
 AUTH_FAILURE_LIMIT=5
 AUTH_FAILURE_WINDOW=60
+AUTH_FAILURE_MAX_CLIENTS=4096
 DATA_LOCK=threading.RLock()
 loader=importlib.machinery.SourceFileLoader("monitor_cli",str(ROOT/"exposure-monitor"))
 spec=importlib.util.spec_from_loader(loader.name,loader); monitor=importlib.util.module_from_spec(spec); loader.exec_module(monitor)
@@ -90,8 +91,16 @@ def notify(t):
     import smtplib
     from email.message import EmailMessage
     m=EmailMessage();m['Subject']='Exposure Monitor alert: '+t['value'];m['From']=os.getenv('SMTP_FROM','exposure-monitor@localhost');m['To']=recipient;m.set_content(payload.decode())
+    use_starttls=os.getenv('SMTP_STARTTLS','true').strip().lower() not in ('0','false','no','off')
+    smtp_user=os.getenv('SMTP_USERNAME','')
+    if smtp_user and not use_starttls:raise ValueError("SMTP authentication requires STARTTLS")
     with smtplib.SMTP(os.getenv('SMTP_HOST','localhost'),int(os.getenv('SMTP_PORT','25')),timeout=10) as smtp:
-     if os.getenv('SMTP_USERNAME'):smtp.starttls();smtp.login(os.getenv('SMTP_USERNAME'),os.getenv('SMTP_PASSWORD',''))
+     smtp.ehlo()
+     if use_starttls:
+      import ssl
+      smtp.starttls(context=ssl.create_default_context())
+      smtp.ehlo()
+     if smtp_user:smtp.login(smtp_user,os.getenv('SMTP_PASSWORD',''))
      smtp.send_message(m)
     state.setdefault(target,{})['email']=fingerprint
     audit('email_alert_sent',t['value'])
@@ -114,7 +123,13 @@ class Handler(SimpleHTTPRequestHandler):
     self.send_response(429);self.send_header("Retry-After",str(AUTH_FAILURE_WINDOW));self.send_header("Content-Length","0");self.end_headers();return False
   good="Basic "+base64.b64encode((USER+":"+PASSWORD).encode()).decode()
   if not hmac.compare_digest(self.headers.get("Authorization",""),good):
-   with AUTH_LOCK:AUTH_FAILURES[client]=attempts+[now]
+   with AUTH_LOCK:
+    AUTH_FAILURES[client]=attempts+[now]
+    if len(AUTH_FAILURES)>AUTH_FAILURE_MAX_CLIENTS:
+     expired=[ip for ip,values in AUTH_FAILURES.items() if not values or now-values[-1]>=AUTH_FAILURE_WINDOW]
+     for ip in expired:AUTH_FAILURES.pop(ip,None)
+     while len(AUTH_FAILURES)>AUTH_FAILURE_MAX_CLIENTS:
+      AUTH_FAILURES.pop(next(iter(AUTH_FAILURES)))
    self.send_response(401);self.send_header("WWW-Authenticate",'Basic realm="Exposure Monitor"');self.send_header("Content-Length","0");self.end_headers();return False
   with AUTH_LOCK:AUTH_FAILURES.pop(client,None)
   return True
