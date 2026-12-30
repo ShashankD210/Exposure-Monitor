@@ -5,6 +5,7 @@ WORKDIR /app
 COPY --chown=root:root exposure-monitor exposure-monitor
 COPY --chown=root:root exposure-monitor.html exposure-monitor.html
 COPY --chown=root:root server.py server.py
+COPY --chown=root:root scripts/ scripts/
 RUN chmod 0555 exposure-monitor && mkdir /data && chown monitor:monitor /data
 USER monitor
 EXPOSE 8899
