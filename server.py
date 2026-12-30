@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Authenticated server-side API proxy, audit/history store and scheduler."""
-import argparse, base64, hmac, json, os, threading, time, urllib.request
+import argparse, base64, hashlib, hmac, json, os, threading, time, urllib.request
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
@@ -10,6 +10,10 @@ DATA=Path(os.environ.get("EXPOSURE_DATA_DIR",str(Path.home()/".config/exposure-m
 USER=os.environ.get("EXPOSURE_USERNAME","admin"); PASSWORD=os.environ.get("EXPOSURE_PASSWORD","")
 HOST=os.environ.get("EXPOSURE_HOST","127.0.0.1"); PORT=int(os.environ.get("EXPOSURE_PORT","8899"))
 INTERVAL=int(os.environ.get("EXPOSURE_INTERVAL_MINUTES","0"))
+AUTH_LOCK=threading.Lock()
+AUTH_FAILURES={}
+AUTH_FAILURE_LIMIT=5
+AUTH_FAILURE_WINDOW=60
 loader=importlib.machinery.SourceFileLoader("monitor_cli",str(ROOT/"exposure-monitor"))
 spec=importlib.util.spec_from_loader(loader.name,loader); monitor=importlib.util.module_from_spec(spec); loader.exec_module(monitor)
 def dashboard_target(item):
@@ -18,7 +22,8 @@ def dashboard_target(item):
     result["status"] = "pending" if not result.get("checked_at") else ("exposed" if result.get("findings") else "clear")
     result["checkedAt"] = result.get("checked_at")
     result["sourceNotes"] = result.get("notes") or []
-    result.setdefault("id", abs(hash((result.get("type"), result.get("value")))) % 2147483647)
+    identity=(str(result.get("type",""))+":"+str(result.get("value",""))).encode("utf-8")
+    result.setdefault("id", int.from_bytes(hashlib.sha256(identity).digest()[:4],"big"))
     result.setdefault("findings", [])
     return result
 
@@ -77,10 +82,28 @@ class Handler(SimpleHTTPRequestHandler):
  def __init__(self,*a,**k):super().__init__(*a,directory=str(ROOT),**k)
  def auth(self):
   if not PASSWORD:self.send_error(503,"Set EXPOSURE_PASSWORD");return False
+  client=self.client_address[0];now=time.monotonic()
+  with AUTH_LOCK:
+   attempts=[t for t in AUTH_FAILURES.get(client,[]) if now-t<AUTH_FAILURE_WINDOW]
+   if len(attempts)>=AUTH_FAILURE_LIMIT:
+    self.send_response(429);self.send_header("Retry-After",str(AUTH_FAILURE_WINDOW));self.send_header("Content-Length","0");self.end_headers();return False
   good="Basic "+base64.b64encode((USER+":"+PASSWORD).encode()).decode()
   if not hmac.compare_digest(self.headers.get("Authorization",""),good):
+   with AUTH_LOCK:AUTH_FAILURES[client]=attempts+[now]
    self.send_response(401);self.send_header("WWW-Authenticate",'Basic realm="Exposure Monitor"');self.send_header("Content-Length","0");self.end_headers();return False
+  with AUTH_LOCK:AUTH_FAILURES.pop(client,None)
   return True
+ def end_headers(self):
+  self.send_header("X-Content-Type-Options","nosniff")
+  self.send_header("X-Frame-Options","DENY")
+  self.send_header("Referrer-Policy","no-referrer")
+  self.send_header("Permissions-Policy","camera=(), microphone=(), geolocation=()")
+  self.send_header("Content-Security-Policy","default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; connect-src 'self'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'")
+  self.send_header("Cache-Control","no-store")
+  super().end_headers()
+ def do_HEAD(self):
+  if not self.auth():return
+  return super().do_HEAD()
  def reply(self,status,obj):
   b=json.dumps(obj).encode();self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff");self.send_header("Referrer-Policy","no-referrer");self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
  def do_GET(self):

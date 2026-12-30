@@ -32,4 +32,24 @@ class ServerSchemaTests(unittest.TestCase):
   self.assertEqual(result[0]["value"],"example.com")
   self.assertEqual(result[0]["status"],"pending")
 
+ def test_authentication_rate_limit(self):
+  from unittest import mock
+  old_password=server.PASSWORD
+  old_failures=dict(server.AUTH_FAILURES)
+  server.PASSWORD="test-password-with-more-than-16"
+  server.AUTH_FAILURES.clear()
+  try:
+   handler=object.__new__(server.Handler)
+   handler.headers={}
+   handler.client_address=("192.0.2.55",1234)
+   handler.send_response=mock.Mock()
+   handler.send_header=mock.Mock()
+   handler.end_headers=mock.Mock()
+   for _ in range(server.AUTH_FAILURE_LIMIT): self.assertFalse(handler.auth())
+   self.assertFalse(handler.auth())
+   self.assertEqual(handler.send_response.call_args.args[0],429)
+  finally:
+   server.PASSWORD=old_password
+   server.AUTH_FAILURES.clear()
+   server.AUTH_FAILURES.update(old_failures)
 if __name__=="__main__":unittest.main()

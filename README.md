@@ -173,5 +173,8 @@ Run tests with: python -m unittest discover -s tests -v
 - Keep the server bound to localhost unless it is behind a TLS-terminating reverse proxy.
 - The legacy `exposure-monitor serve` command is disabled because it did not enforce dashboard authentication. Use `python server.py`.
 - POST requests reject cross-origin Origin headers. Browser requests should be same-origin.
+- All dashboard HTTP methods, including `HEAD`, require authentication; failed Basic-auth attempts are throttled per client IP (five failures per 60 seconds).
+- Responses include anti-framing, MIME-sniffing, referrer, permissions, and Content Security Policy headers; authenticated content is marked `no-store`.
+- Watchlist IDs are deterministic across restarts. Keep one server instance per data directory; use external coordination before running multiple replicas.
 - The CLI remains available for local use and stores its API keys with owner-only file permissions.
 - Back up the data directory containing the watchlist, audit trail, and scan history.
