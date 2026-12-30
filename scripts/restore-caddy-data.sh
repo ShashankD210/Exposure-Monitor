@@ -18,10 +18,7 @@ case "$backup" in
 esac
 
 verify_archive() {
-  "${decrypt[@]}" | tar -tzf - | awk '
-    { p=$0; sub(/^\.\//, "", p); if (p !~ /^(data|config)(\/|$)/ || p ~ /(^|\/)\.\.(\/|$)/ || p ~ /^\//) exit 1; found=1 }
-    END { if (!found) exit 1 }
-  '
+  "${decrypt[@]}" | docker compose run --rm --no-deps -T --entrypoint python exposure-monitor /app/scripts/verify_caddy_backup.py
 }
 echo "Validating Caddy state archive before stopping the proxy..."
 verify_archive
