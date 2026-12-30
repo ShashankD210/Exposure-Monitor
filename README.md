@@ -160,7 +160,7 @@ python server.py
 
 Run the dashboard through server.py (not by opening the HTML file directly). Provider API keys are read by the server from environment variables and are not stored in browser localStorage. The server requires HTTP Basic authentication and refuses to start without EXPOSURE_PASSWORD.
 
-Docker: copy .env.example to .env, set a long unique password and provider credentials, then run docker compose up --build -d. Compose binds to localhost; use a TLS reverse proxy before remote access.
+Docker: copy .env.example to .env, set a long unique password and provider credentials, then run `docker compose up --build -d`. Compose binds the app to localhost by default. For an internet-facing deployment with a DNS name pointing to this host and inbound TCP ports 80/443 available, set `EXPOSURE_DOMAIN=monitor.example.com` in `.env` and run `docker compose --profile https up --build -d`; Caddy obtains and renews certificates automatically. Do not publish the app port directly. The HTTPS profile requires the domain to resolve to this host and the relevant ports to be reachable.
 
 Server features: authenticated server-side provider proxy; JSONL audit and historical scan records at /api/audit and /api/history; optional Slack-compatible JSON webhook and SMTP alerts (STARTTLS enabled by default); optional recurring scans using EXPOSURE_INTERVAL_MINUTES. High-severity notifications are deduplicated by target, channel, and finding fingerprint; a changed finding can trigger a new alert. Deduplication state is persisted in `alert_state.json`. Watchlist and audit/history writes are protected by an in-process lock and atomic watchlist replacement. The scheduler merges completed scan results into the latest watchlist so concurrent dashboard edits are not overwritten. The scheduler is still intended for a single server instance; use external scheduling and centralized immutable logs for multi-instance/compliance deployments.
 
@@ -179,5 +179,18 @@ Run tests with: python -m unittest discover -s tests -v
 - The CLI remains available for local use and stores its API keys with owner-only file permissions.
 - Back up the data directory containing the watchlist, audit trail, scan history, and `alert_state.json` (notification deduplication state). Restore-test backups periodically.
 - Docker Compose runs with a read-only container root, dropped Linux capabilities, no-new-privileges, a bounded PID count, and rotated container logs. The persistent `/data` volume remains writable.
-- SMTP uses STARTTLS by default, including for relays that do not require SMTP authentication. Set `SMTP_STARTTLS=false` only for a trusted local relay; SMTP authentication is refused when STARTTLS is disabled.
+- SMTP uses STARTTLS by default, including for relays that do not require SMTP authentication. Compose explicitly forwards `SMTP_STARTTLS` into the application container. Set `SMTP_STARTTLS=false` only for a trusted local relay; SMTP authentication is refused when STARTTLS is disabled.
 - Login-throttle tracking is capped to prevent unbounded memory growth from many distinct source IPs.
+
+
+### Optional HTTPS reverse proxy
+
+The default Compose profile keeps the dashboard bound to localhost. To expose it safely over HTTPS, configure a DNS A/AAAA record for the host, allow inbound TCP 80 and 443 (and optionally UDP 443 for HTTP/3), set `EXPOSURE_DOMAIN` in `.env`, then run:
+
+```bash
+docker compose --profile https up --build -d
+```
+
+Caddy terminates TLS and proxies to the internal application service; the application port remains unpublished beyond localhost. Certificate issuance requires a publicly resolvable domain and reachable validation ports. Keep the Caddy data volume backed up because it stores certificate state.
+
+The repository's GitHub CodeQL default setup is enabled. Do not also enable an advanced CodeQL workflow in `.github/workflows`, as GitHub rejects uploads from advanced configuration while default setup is active. CI separately validates Compose and builds the Docker image.
