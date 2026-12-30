@@ -14,6 +14,7 @@ AUTH_LOCK=threading.Lock()
 AUTH_FAILURES={}
 AUTH_FAILURE_LIMIT=5
 AUTH_FAILURE_WINDOW=60
+DATA_LOCK=threading.RLock()
 loader=importlib.machinery.SourceFileLoader("monitor_cli",str(ROOT/"exposure-monitor"))
 spec=importlib.util.spec_from_loader(loader.name,loader); monitor=importlib.util.module_from_spec(spec); loader.exec_module(monitor)
 def dashboard_target(item):
@@ -35,46 +36,69 @@ def storage_target(item):
     return result
 
 def read_list():
-    try:
-        rows = json.loads((DATA / "watchlist.json").read_text())
-        return [dashboard_target(x) for x in rows if isinstance(x, dict)]
-    except (OSError, ValueError):
-        return []
+    with DATA_LOCK:
+        try:
+            rows = json.loads((DATA / "watchlist.json").read_text())
+            return [dashboard_target(x) for x in rows if isinstance(x, dict)]
+        except (OSError, ValueError):
+            return []
 
 def write_list(items):
-    DATA.mkdir(parents=True, exist_ok=True)
-    stored = [storage_target(x) for x in items]
-    p = DATA / "watchlist.json.tmp"
-    p.write_text(json.dumps(stored, indent=2))
-    os.chmod(p, 0o600)
-    p.replace(DATA / "watchlist.json")
+    with DATA_LOCK:
+        DATA.mkdir(parents=True, exist_ok=True)
+        stored = [storage_target(x) for x in items]
+        p = DATA / "watchlist.json.tmp"
+        with p.open("w") as f:
+            f.write(json.dumps(stored, indent=2))
+            f.flush()
+            os.fsync(f.fileno())
+        os.chmod(p, 0o600)
+        p.replace(DATA / "watchlist.json")
 def append(name,obj):
- DATA.mkdir(parents=True,exist_ok=True);p=DATA/name
- with p.open("a") as f:f.write(json.dumps(obj)+"\n")
- os.chmod(p,0o600)
+ with DATA_LOCK:
+  DATA.mkdir(parents=True,exist_ok=True);p=DATA/name
+  with p.open("a") as f:f.write(json.dumps(obj)+"\n")
+  os.chmod(p,0o600)
 def audit(action,target=None,detail=None):append("audit.jsonl",{"at":datetime.now(timezone.utc).isoformat(),"action":action,"target":target,"detail":detail})
 def config():return {"hibp_key":os.getenv("HIBP_API_KEY",""),"shodan_key":os.getenv("SHODAN_API_KEY",""),"vt_key":os.getenv("VIRUSTOTAL_API_KEY","")}
+def alert_fingerprint(high):
+ canonical=json.dumps(high,sort_keys=True,separators=(',',':')).encode()
+ return hashlib.sha256(canonical).hexdigest()
+
 def notify(t):
- high=[x for x in t.get("findings",[]) if x.get("severity")=="high"]
+ high=[x for x in t.get('findings',[]) if x.get('severity')=='high']
  if not high:return
- payload=json.dumps({"text":"Exposure Monitor high-severity finding: "+t["value"],"target":t,"findings":high}).encode()
- url=os.getenv("ALERT_WEBHOOK_URL","")
- if url:
-  try:
-   req=urllib.request.Request(url,data=payload,headers={"Content-Type":"application/json"})
-   urllib.request.urlopen(req,timeout=10).close();audit("webhook_alert_sent",t["value"])
-  except Exception as ex:audit("webhook_alert_failed",t["value"],str(ex)[:200])
- recipient=os.getenv("ALERT_EMAIL_TO","")
- if recipient:
-  try:
-   import smtplib
-   from email.message import EmailMessage
-   m=EmailMessage();m["Subject"]="Exposure Monitor alert: "+t["value"];m["From"]=os.getenv("SMTP_FROM","exposure-monitor@localhost");m["To"]=recipient;m.set_content(payload.decode())
-   with smtplib.SMTP(os.getenv("SMTP_HOST","localhost"),int(os.getenv("SMTP_PORT","25")),timeout=10) as smtp:
-    if os.getenv("SMTP_USERNAME"):smtp.starttls();smtp.login(os.getenv("SMTP_USERNAME"),os.getenv("SMTP_PASSWORD",""))
-    smtp.send_message(m)
-   audit("email_alert_sent",t["value"])
-  except Exception as ex:audit("email_alert_failed",t["value"],str(ex)[:200])
+ target=str(t['type'])+':'+str(t['value'])
+ fingerprint=alert_fingerprint(high)
+ payload=json.dumps({'text':'Exposure Monitor high-severity finding: '+t['value'],'target':t,'findings':high}).encode()
+ with DATA_LOCK:
+  try:state=json.loads((DATA/'alert_state.json').read_text())
+  except (OSError,ValueError):state={}
+  sent=state.get(target,{})
+  url=os.getenv('ALERT_WEBHOOK_URL','')
+  if url and sent.get('webhook')!=fingerprint:
+   try:
+    req=urllib.request.Request(url,data=payload,headers={'Content-Type':'application/json'})
+    urllib.request.urlopen(req,timeout=10).close()
+    state.setdefault(target,{})['webhook']=fingerprint
+    audit('webhook_alert_sent',t['value'])
+   except Exception as ex:audit('webhook_alert_failed',t['value'],str(ex)[:200])
+  recipient=os.getenv('ALERT_EMAIL_TO','')
+  if recipient and sent.get('email')!=fingerprint:
+   try:
+    import smtplib
+    from email.message import EmailMessage
+    m=EmailMessage();m['Subject']='Exposure Monitor alert: '+t['value'];m['From']=os.getenv('SMTP_FROM','exposure-monitor@localhost');m['To']=recipient;m.set_content(payload.decode())
+    with smtplib.SMTP(os.getenv('SMTP_HOST','localhost'),int(os.getenv('SMTP_PORT','25')),timeout=10) as smtp:
+     if os.getenv('SMTP_USERNAME'):smtp.starttls();smtp.login(os.getenv('SMTP_USERNAME'),os.getenv('SMTP_PASSWORD',''))
+     smtp.send_message(m)
+    state.setdefault(target,{})['email']=fingerprint
+    audit('email_alert_sent',t['value'])
+   except Exception as ex:audit('email_alert_failed',t['value'],str(ex)[:200])
+  if state:
+   p=DATA/'alert_state.json.tmp'
+   with p.open('w') as f:f.write(json.dumps(state,indent=2));f.flush();os.fsync(f.fileno())
+   os.chmod(p,0o600);p.replace(DATA/'alert_state.json')
 def check(t):
  r=monitor.run_check(dict(t),config());r["last_checked_epoch"]=int(time.time())
  append("history.jsonl",{"at":datetime.now(timezone.utc).isoformat(),"target":r});audit("check",r["value"],len(r.get("findings",[])));notify(r);return dashboard_target(r)
@@ -142,20 +166,29 @@ class Handler(SimpleHTTPRequestHandler):
   if self.path=="/api/check":
    try:t={"type":obj["type"],"value":monitor.normalize_target(obj["type"],obj["value"])}
    except (ValueError,KeyError,TypeError) as ex:return self.send_error(400,str(ex))
-   r=check(t);items=read_list();found=False
-   for i,x in enumerate(items):
-    if x.get("type")==t["type"] and x.get("value")==t["value"]:items[i]=r;found=True
-   if not found:items.append(r)
-   write_list(items);return self.reply(200,{"target":r})
+   r=check(t)
+   with DATA_LOCK:
+    items=read_list();found=False
+    for i,x in enumerate(items):
+     if x.get("type")==t["type"] and x.get("value")==t["value"]:items[i]=r;found=True
+    if not found:items.append(r)
+    write_list(items)
+   return self.reply(200,{"target":r})
   return self.send_error(404)
  def log_message(self,*a):pass
 def scheduler():
  while True:
-  items=read_list()
-  for i,t in enumerate(items):
-   try:items[i]=check(t)
+  snapshot=read_list()
+  updates={}
+  for t in snapshot:
+   try:updates[(t.get("type"),t.get("value"))]=check(t)
    except Exception as ex:audit("scheduled_check_failed",t.get("value"),str(ex)[:200])
-  if items:write_list(items)
+  with DATA_LOCK:
+   current=read_list()
+   for i,t in enumerate(current):
+    key=(t.get("type"),t.get("value"))
+    if key in updates:current[i]=updates[key]
+   if current:write_list(current)
   time.sleep(max(5,INTERVAL*60))
 def main():
  if not PASSWORD or len(PASSWORD)<16:raise SystemExit("Set EXPOSURE_PASSWORD to at least 16 characters before starting.")

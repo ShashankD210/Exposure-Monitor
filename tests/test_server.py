@@ -41,6 +41,26 @@ class ServerSchemaTests(unittest.TestCase):
   with mock.patch.object(server.Handler,"auth",return_value=False) as auth:
    handler.do_HEAD()
    auth.assert_called_once_with()
+ def test_concurrent_watchlist_writes_keep_valid_json(self):
+  import json
+  import threading
+  workers=[threading.Thread(target=server.write_list,args=([{"type":"domain","value":"host"+str(i)+".example","findings":[]}],)) for i in range(12)]
+  for worker in workers:worker.start()
+  for worker in workers:worker.join()
+  with (server.DATA/"watchlist.json").open() as f:
+   rows=json.load(f)
+  self.assertIsInstance(rows,list)
+ def test_high_severity_alert_is_deduplicated_persistently(self):
+  from unittest import mock
+  from urllib.request import urlopen
+  target={"type":"domain","value":"example.com","findings":[{"severity":"high","title":"Exposure"}]}
+  with mock.patch.dict(os.environ,{"ALERT_WEBHOOK_URL":"https://alerts.invalid/hook","ALERT_EMAIL_TO":""}):
+   with mock.patch.object(server.urllib.request,"urlopen") as send:
+    server.notify(target)
+    server.notify(target)
+    self.assertEqual(send.call_count,1)
+    state=__import__("json").loads((server.DATA/"alert_state.json").read_text())
+    self.assertIn("webhook",state["domain:example.com"])
  def test_authentication_rate_limit(self):
   from unittest import mock
   old_password=server.PASSWORD
