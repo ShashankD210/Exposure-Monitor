@@ -206,3 +206,13 @@ Run from the directory containing `docker-compose.yml`:
 
 Backups contain only `watchlist.json`, `audit.jsonl`, `history.jsonl`, and `alert_state.json`. The archive is written with owner-only permissions. The backup command validates the finished archive in a disposable container before reporting success, including JSON and JSONL content checks; an invalid archive causes a non-zero exit. Backup briefly stops the application to take a consistent snapshot and then restarts it. Restore stops the application first and accepts only those exact regular-file names; it rejects path traversal, links, and oversized members. Copy archives to encrypted off-host storage and retain multiple generations. This application-state backup does not include Caddy's `caddy-data` certificate volume; back that volume up separately if you use the HTTPS profile. Test restore procedures on a staging deployment before relying on them in production.
 \n\nThe GitHub Actions workflow also runs on a weekly schedule and supports manual dispatch, keeping the backup/restore safety tests exercised even when there are no code changes. This scheduled test uses synthetic test data; it does not access or verify a production host's backup directory. The backup command performs the real archive verification immediately after each backup.\n
+
+### Operational metrics
+
+The authenticated `GET /metrics` endpoint exposes Prometheus text-format aggregate metrics for storage readiness, scheduler health, last successful scan timestamp, and alert outbox counts (pending/sent/dead). It intentionally omits target names, alert destinations, credentials, and finding content. Scrape it over the trusted local network using HTTP Basic authentication; do not publish the endpoint directly to the internet. Example:
+
+```bash
+curl --fail --user "$EXPOSURE_USERNAME:$EXPOSURE_PASSWORD" http://127.0.0.1:8899/metrics
+```
+
+A Prometheus server can scrape the endpoint with a dedicated read-only monitoring credential. Alert on `exposure_monitor_ready == 0`, `exposure_monitor_scheduler_healthy == 0` when recurring scans are enabled, and sustained non-zero `exposure_monitor_alert_queue_entries{state="dead"}`. Metrics are process-local and do not replace external uptime checks of `/healthz` and `/readyz`.

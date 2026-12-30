@@ -259,6 +259,10 @@ class Handler(SimpleHTTPRequestHandler):
    status=readiness_status();status["status"]="ok";return self.reply(200,status)
   if self.path=="/readyz":
    status=readiness_status();return self.reply(200 if status["ready"] else 503,status)
+  if self.path=="/metrics":
+   if not self.auth():return
+   body=prometheus_metrics().encode("utf-8")
+   self.send_response(200);self.send_header("Content-Type","text/plain; version=0.0.4; charset=utf-8");self.send_header("Cache-Control","no-store");self.send_header("Content-Length",str(len(body)));self.end_headers();self.wfile.write(body);return
   if not self.auth():return
   if self.path=="/api/watchlist":return self.reply(200,read_list())
   if self.path in ("/api/history","/api/audit"):
@@ -324,6 +328,41 @@ def readiness_status():
         "scheduler_last_success_age_seconds": age,
         "scheduler_stale_after_seconds": stale_after,
     }
+
+def prometheus_metrics():
+    """Expose low-cardinality operational metrics without target or secret data."""
+    status = readiness_status()
+    try:
+        queue = _read_alert_queue()
+    except Exception:
+        queue = []
+    pending = sum(1 for item in queue if item.get("status") == "pending")
+    dead = sum(1 for item in queue if item.get("status") == "dead")
+    sent = sum(1 for item in queue if item.get("status") == "sent")
+    lines = [
+        "# HELP exposure_monitor_ready Whether application storage is writable.",
+        "# TYPE exposure_monitor_ready gauge",
+        "exposure_monitor_ready %d" % int(status["ready"]),
+        "# HELP exposure_monitor_scheduler_enabled Whether recurring scans are enabled.",
+        "# TYPE exposure_monitor_scheduler_enabled gauge",
+        "exposure_monitor_scheduler_enabled %d" % int(status["scheduler_enabled"]),
+        "# HELP exposure_monitor_scheduler_healthy Whether the scheduler heartbeat is fresh.",
+        "# TYPE exposure_monitor_scheduler_healthy gauge",
+        "exposure_monitor_scheduler_healthy %d" % int(status["scheduler_healthy"]),
+        "# HELP exposure_monitor_alert_queue_entries Alert outbox entries by state.",
+        "# TYPE exposure_monitor_alert_queue_entries gauge",
+        'exposure_monitor_alert_queue_entries{state="pending"} %d' % pending,
+        'exposure_monitor_alert_queue_entries{state="sent"} %d' % sent,
+        'exposure_monitor_alert_queue_entries{state="dead"} %d' % dead,
+    ]
+    if status["scheduler_last_success"] is not None:
+        lines.extend([
+            "# HELP exposure_monitor_scheduler_last_success_timestamp_seconds Unix timestamp of last successful scan cycle.",
+            "# TYPE exposure_monitor_scheduler_last_success_timestamp_seconds gauge",
+            "exposure_monitor_scheduler_last_success_timestamp_seconds %d" % status["scheduler_last_success"],
+        ])
+    return "\\n".join(lines) + "\\n"
+
 
 def scheduler():
  global SCHEDULER_LAST_SUCCESS

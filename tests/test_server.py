@@ -155,6 +155,22 @@ class ReadinessTests(unittest.TestCase):
   result=server.readiness_status()
   self.assertTrue(result["scheduler_healthy"])
   self.assertEqual(result["scheduler_last_success_age_seconds"],0)
+
+ def test_prometheus_metrics_expose_only_aggregate_operational_state(self):
+  import json
+  server.write_list([{"type":"domain","value":"secret.example","findings":[]}])
+  (server.DATA/"alert_queue.json").write_text(json.dumps([
+   {"status":"pending","target_value":"private.example"},
+   {"status":"dead","target_value":"private.example"},
+   {"status":"sent","target_value":"private.example"},
+  ]))
+  metrics=server.prometheus_metrics()
+  self.assertIn('exposure_monitor_alert_queue_entries{state="pending"} 1',metrics)
+  self.assertIn('exposure_monitor_alert_queue_entries{state="dead"} 1',metrics)
+  self.assertIn("exposure_monitor_ready 1",metrics)
+  self.assertNotIn("private.example",metrics)
+  self.assertNotIn("secret.example",metrics)
+
  def test_scheduler_is_healthy_when_disabled(self):
   server.INTERVAL=0
   server.SCHEDULER_LAST_SUCCESS=None
