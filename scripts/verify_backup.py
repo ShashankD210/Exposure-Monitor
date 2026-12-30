@@ -5,7 +5,10 @@ import sys
 import tarfile
 import tempfile
 from pathlib import Path
-from restore_data import restore_backup
+try:
+    from .restore_data import restore_backup
+except ImportError:
+    from restore_data import restore_backup
 
 def verify_backup(source):
     with tempfile.TemporaryDirectory(prefix="exposure-backup-check-") as temporary:
