@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Authenticated server-side API proxy, audit/history store and scheduler."""
-import argparse, base64, hashlib, hmac, json, os, threading, time, urllib.request
+import argparse, base64, hashlib, hmac, json, logging, os, threading, time, urllib.request
 from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
@@ -16,6 +16,8 @@ AUTH_FAILURE_LIMIT=5
 AUTH_FAILURE_WINDOW=60
 AUTH_FAILURE_MAX_CLIENTS=4096
 DATA_LOCK=threading.RLock()
+logging.basicConfig(level=os.getenv('LOG_LEVEL','INFO').upper(),format='%(asctime)s %(levelname)s %(name)s %(message)s')
+LOGGER=logging.getLogger('exposure_monitor')
 loader=importlib.machinery.SourceFileLoader("monitor_cli",str(ROOT/"exposure-monitor"))
 spec=importlib.util.spec_from_loader(loader.name,loader); monitor=importlib.util.module_from_spec(spec); loader.exec_module(monitor)
 def dashboard_target(item):
@@ -191,14 +193,17 @@ class Handler(SimpleHTTPRequestHandler):
     write_list(items)
    return self.reply(200,{"target":r})
   return self.send_error(404)
- def log_message(self,*a):pass
+ def log_message(self,format,*args):
+  if len(args)>=5:LOGGER.info('http_request client=%s status=%s bytes=%s',self.client_address[0],args[3],args[4])
 def scheduler():
  while True:
   snapshot=read_list()
   updates={}
   for t in snapshot:
    try:updates[(t.get("type"),t.get("value"))]=check(t)
-   except Exception as ex:audit("scheduled_check_failed",t.get("value"),str(ex)[:200])
+   except Exception as ex:
+    LOGGER.warning('scheduled_check_failed error_type=%s',type(ex).__name__)
+    audit("scheduled_check_failed",t.get("value"),str(ex)[:200])
   with DATA_LOCK:
    current=read_list()
    for i,t in enumerate(current):
@@ -210,7 +215,10 @@ def main():
  if not PASSWORD or len(PASSWORD)<16:raise SystemExit("Set EXPOSURE_PASSWORD to at least 16 characters before starting.")
  if INTERVAL<0:raise SystemExit("EXPOSURE_INTERVAL_MINUTES cannot be negative.")
  DATA.mkdir(parents=True,exist_ok=True)
- if INTERVAL>0:threading.Thread(target=scheduler,daemon=True).start()
+ if INTERVAL>0:
+  LOGGER.info('scheduler_started interval_minutes=%s',INTERVAL)
+  threading.Thread(target=scheduler,daemon=True).start()
+ LOGGER.info('server_start host=%s port=%s data_dir=%s',HOST,PORT,DATA)
  print("Authenticated dashboard at http://%s:%s"%(HOST,PORT))
  ThreadingHTTPServer((HOST,PORT),Handler).serve_forever()
 if __name__=="__main__":main()

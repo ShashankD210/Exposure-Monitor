@@ -1,0 +1,42 @@
+#!/usr/bin/env python3
+"""Validate an Exposure Monitor backup without changing application state."""
+import json
+import sys
+import tarfile
+import tempfile
+from pathlib import Path
+from restore_data import restore_backup
+
+def verify_backup(source):
+    with tempfile.TemporaryDirectory(prefix="exposure-backup-check-") as temporary:
+        root = Path(temporary)
+        restore_backup(source, root)
+        watchlist = root / "watchlist.json"
+        if watchlist.exists():
+            value = json.loads(watchlist.read_text(encoding="utf-8"))
+            if not isinstance(value, list) or any(not isinstance(item, dict) for item in value):
+                raise ValueError("watchlist.json must contain a JSON array of objects")
+        state = root / "alert_state.json"
+        if state.exists() and not isinstance(json.loads(state.read_text(encoding="utf-8")), dict):
+            raise ValueError("alert_state.json must contain a JSON object")
+        for name in ("audit.jsonl", "history.jsonl"):
+            path = root / name
+            if path.exists():
+                for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                    if not line.strip():
+                        continue
+                    try:
+                        row = json.loads(line)
+                    except json.JSONDecodeError as error:
+                        raise ValueError(f"{name}:{number} contains invalid JSON") from error
+                    if not isinstance(row, dict):
+                        raise ValueError(f"{name}:{number} must contain a JSON object")
+    return True
+
+if __name__ == "__main__":
+    try:
+        verify_backup(sys.stdin.buffer)
+        print("Backup archive and application data verified.")
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, tarfile.TarError, ValueError) as error:
+        print("Backup verification failed: " + str(error), file=sys.stderr)
+        raise SystemExit(1)

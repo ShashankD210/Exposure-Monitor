@@ -28,7 +28,7 @@ jobs:
       - name: Test backup and restore safety
         run: python -m unittest discover -s tests -p 'test_backup.py' -v
       - name: Compile Python modules
-        run: python -m py_compile exposure-monitor server.py scripts/backup_data.py scripts/restore_data.py
+        run: python -m py_compile exposure-monitor server.py scripts/backup_data.py scripts/restore_data.py scripts/verify_backup.py
   container:
     runs-on: ubuntu-latest
     needs: tests

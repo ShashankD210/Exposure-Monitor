@@ -8,11 +8,13 @@ MAX_FILE_SIZE = 100 * 1024 * 1024
 MAX_TOTAL_SIZE = 250 * 1024 * 1024
 def restore_backup(source, data_dir=DATA):
     data_dir.mkdir(parents=True, exist_ok=True)
-    total = 0; staged = []
+    total = 0; staged = []; seen = set()
     try:
         with tarfile.open(fileobj=source, mode="r|gz") as archive:
             for member in archive:
                 if member.name not in ALLOWED or not member.isfile(): raise ValueError("Backup contains an unsupported path or file type")
+                if member.name in seen: raise ValueError("Backup contains duplicate state files")
+                seen.add(member.name)
                 if member.size < 0 or member.size > MAX_FILE_SIZE: raise ValueError("Backup file exceeds the permitted size")
                 total += member.size
                 if total > MAX_TOTAL_SIZE: raise ValueError("Backup exceeds the permitted total size")

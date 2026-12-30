@@ -1,7 +1,9 @@
-import io, tarfile, tempfile, unittest
+import io, json, tarfile, tempfile, unittest
 from pathlib import Path
 from scripts.backup_data import write_backup
 from scripts.restore_data import restore_backup
+from scripts.verify_backup import verify_backup
+
 class BackupRestoreTests(unittest.TestCase):
     def test_round_trip_restores_only_known_state(self):
         with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as target:
@@ -15,6 +17,23 @@ class BackupRestoreTests(unittest.TestCase):
             self.assertEqual((target_dir / "alert_state.json").read_text(), '{"domain:example.com":{}}')
             self.assertFalse((target_dir / "unrelated.txt").exists())
             self.assertEqual((target_dir / "watchlist.json").stat().st_mode & 0o777, 0o600)
+
+    def test_verifier_accepts_valid_backup(self):
+        with tempfile.TemporaryDirectory() as source:
+            root = Path(source)
+            (root / "watchlist.json").write_text('[{"type":"domain","value":"example.com"}]')
+            (root / "audit.jsonl").write_text('{"action":"check"}\\n')
+            archive = io.BytesIO(); write_backup(archive, root); archive.seek(0)
+            self.assertTrue(verify_backup(archive))
+
+    def test_verifier_rejects_invalid_application_json(self):
+        with tempfile.TemporaryDirectory() as source:
+            root = Path(source)
+            (root / "watchlist.json").write_text('not-json')
+            archive = io.BytesIO(); write_backup(archive, root); archive.seek(0)
+            with self.assertRaises(json.JSONDecodeError):
+                verify_backup(archive)
+
     def test_restore_rejects_unrecognized_archive_paths(self):
         with tempfile.TemporaryDirectory() as target:
             archive = io.BytesIO()
@@ -23,6 +42,7 @@ class BackupRestoreTests(unittest.TestCase):
             archive.seek(0)
             with self.assertRaises(ValueError): restore_backup(archive, Path(target))
             self.assertFalse((Path(target).parent / "outside.txt").exists())
+
     def test_restore_rejects_symlink_members(self):
         with tempfile.TemporaryDirectory() as target:
             archive = io.BytesIO()
@@ -30,4 +50,16 @@ class BackupRestoreTests(unittest.TestCase):
                 info = tarfile.TarInfo("watchlist.json"); info.type = tarfile.SYMTYPE; info.linkname = "/etc/passwd"; tar.addfile(info)
             archive.seek(0)
             with self.assertRaises(ValueError): restore_backup(archive, Path(target))
-if __name__ == "__main__": unittest.main()
+
+    def test_restore_rejects_duplicate_members(self):
+        with tempfile.TemporaryDirectory() as target:
+            archive = io.BytesIO()
+            with tarfile.open(fileobj=archive, mode="w:gz") as tar:
+                for value in (b"[]", b"[{}]"):
+                    info = tarfile.TarInfo("watchlist.json"); info.size = len(value); tar.addfile(info, io.BytesIO(value))
+            archive.seek(0)
+            with self.assertRaisesRegex(ValueError, "duplicate"):
+                restore_backup(archive, Path(target))
+
+if __name__ == "__main__":
+    unittest.main()
