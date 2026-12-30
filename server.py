@@ -84,8 +84,8 @@ class Handler(SimpleHTTPRequestHandler):
  def reply(self,status,obj):
   b=json.dumps(obj).encode();self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff");self.send_header("Referrer-Policy","no-referrer");self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
  def do_GET(self):
-  if not self.auth():return
   if self.path=="/healthz":return self.reply(200,{"status":"ok"})
+  if not self.auth():return
   if self.path=="/api/watchlist":return self.reply(200,read_list())
   if self.path in ("/api/history","/api/audit"):
    name="history.jsonl" if self.path.endswith("history") else "audit.jsonl"; rows=[]
