@@ -63,6 +63,9 @@ def read_list():
 def write_list(items):
     with DATA_LOCK:
         DATA.mkdir(parents=True, exist_ok=True)
+        # Never replace an existing damaged watchlist with a new/partial list.
+        if (DATA / "watchlist.json").exists():
+            read_list()
         stored = [storage_target(x) for x in items]
         p = DATA / "watchlist.json.tmp"
         with p.open("w") as f:
