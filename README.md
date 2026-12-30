@@ -226,3 +226,15 @@ A starter Prometheus configuration and alert rules are provided under `monitorin
 For encrypted backup archives, install the [age](https://age-encryption.org/) utility on the host running the backup scripts and set `AGE_RECIPIENT` to a recipient public key before running `./scripts/backup-data.sh`. The resulting `.tar.gz.age` file is encrypted before it is written to disk; the script decrypts it to a pipe for archive verification without leaving a plaintext archive behind. Keep the corresponding private identity offline or in a secrets manager. To restore an encrypted archive, set `AGE_IDENTITY` to the readable private identity file and run `./scripts/restore-data.sh backups/<archive>.tar.gz.age`; the restore script verifies the decrypted archive before stopping the application. Existing unencrypted `.tar.gz` archives remain supported. If `AGE_RECIPIENT` is not set, the backup script warns and creates a mode-600 unencrypted archive for backward compatibility. Protect and move archives to encrypted off-host storage using your organization's approved transfer/storage process; this repository does not upload backups to a cloud account.
 
 For independent uptime checks, run `monitoring/uptime-check.sh` from a separate trusted monitoring host with `BASE_URL` set to the externally reachable HTTPS origin. It checks both `/healthz` and `/readyz` and exits non-zero on any non-200 response, making it suitable for cron or an external synthetic-monitoring agent. These endpoints intentionally do not require dashboard credentials and expose only operational status. Restrict network access to the monitoring host where possible. This script does not provision a monitoring service or send notifications by itself.
+
+### Caddy TLS state backups
+
+If the HTTPS profile is enabled, Caddy stores certificates and configuration in the separate `caddy-data` and `caddy-config` Docker volumes. These are not included in the application-state archive. Back them up separately while the HTTPS profile is running:
+
+```bash
+# Optional but recommended: set AGE_RECIPIENT to an age public key first.
+./scripts/backup-caddy-data.sh
+```
+
+The script briefly stops Caddy for a consistent snapshot, archives both mounted volumes, validates the archive paths, and atomically publishes a mode-600 backup. Set `AGE_RECIPIENT` to encrypt the archive before it reaches disk. Restore with `./scripts/restore-caddy-data.sh backups/<caddy-archive>.tar.gz.age` after setting `AGE_IDENTITY` to the corresponding private identity file; unencrypted `.tar.gz` archives are also accepted. Restore verifies the archive before stopping Caddy. Keep both application and Caddy backups in encrypted off-host storage and periodically test them on staging. Only restore archives produced by a trusted backup process.
+
