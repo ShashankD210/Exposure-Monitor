@@ -19,3 +19,8 @@ htmlcov/
 
 # Local backups may contain sensitive monitoring data
 backups/
+
+# SQLite watchlist runtime files
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm

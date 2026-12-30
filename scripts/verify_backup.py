@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Validate an Exposure Monitor backup without changing application state."""
 import json
+import sqlite3
 import sys
 import tarfile
 import tempfile
@@ -14,6 +15,16 @@ def verify_backup(source):
     with tempfile.TemporaryDirectory(prefix="exposure-backup-check-") as temporary:
         root = Path(temporary)
         restore_backup(source, root)
+        database = root / "watchlist.sqlite3"
+        if database.exists():
+            try:
+                with sqlite3.connect(str(database)) as connection:
+                    result = connection.execute("PRAGMA integrity_check").fetchone()
+                    if not result or result[0] != "ok":
+                        raise ValueError("watchlist.sqlite3 failed SQLite integrity_check")
+                    connection.execute("SELECT target_type, target_value, payload, position FROM watchlist").fetchall()
+            except sqlite3.Error as error:
+                raise ValueError("watchlist.sqlite3 is not a valid application database") from error
         watchlist = root / "watchlist.json"
         if watchlist.exists():
             value = json.loads(watchlist.read_text(encoding="utf-8"))

@@ -20,6 +20,21 @@ class BackupRestoreTests(unittest.TestCase):
             self.assertFalse((target_dir / "unrelated.txt").exists())
             self.assertEqual((target_dir / "watchlist.json").stat().st_mode & 0o777, 0o600)
 
+    def test_round_trip_includes_sqlite_database(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory() as source, tempfile.TemporaryDirectory() as target:
+            source_dir, target_dir = Path(source), Path(target)
+            db = sqlite3.connect(str(source_dir / "watchlist.sqlite3"))
+            db.execute("CREATE TABLE watchlist (target_type TEXT, target_value TEXT, payload TEXT, position INTEGER)")
+            db.execute("INSERT INTO watchlist VALUES ('domain','example.com','{}',0)")
+            db.commit(); db.close()
+            archive = io.BytesIO(); write_backup(archive, source_dir); archive.seek(0)
+            self.assertTrue(verify_backup(archive))
+            archive.seek(0); restore_backup(archive, target_dir)
+            with sqlite3.connect(str(target_dir / "watchlist.sqlite3")) as restored:
+                self.assertEqual(restored.execute("PRAGMA integrity_check").fetchone()[0], "ok")
+                self.assertEqual(restored.execute("SELECT target_value FROM watchlist").fetchone()[0], "example.com")
+
     def test_verifier_accepts_valid_backup(self):
         with tempfile.TemporaryDirectory() as source:
             root = Path(source)

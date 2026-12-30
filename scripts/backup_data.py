@@ -3,7 +3,7 @@
 import os, sys, tarfile
 from pathlib import Path
 DATA = Path(os.environ.get("EXPOSURE_DATA_DIR", "/data"))
-ALLOWED = ("watchlist.json", "audit.jsonl", "history.jsonl", "alert_state.json", "alert_queue.json")
+ALLOWED = ("watchlist.sqlite3", "watchlist.sqlite3-wal", "watchlist.sqlite3-shm", "watchlist.json", "audit.jsonl", "history.jsonl", "alert_state.json", "alert_queue.json")
 def write_backup(output, data_dir=DATA):
     with tarfile.open(fileobj=output, mode="w|gz") as archive:
         for name in ALLOWED:
