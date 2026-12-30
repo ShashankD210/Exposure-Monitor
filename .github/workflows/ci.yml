@@ -53,7 +53,7 @@ jobs:
           docker run -d --name "$container" -p 127.0.0.1:8899:8899 \
             -e EXPOSURE_PASSWORD=ci-only-password-not-used-in-production "$image"
           for attempt in $(seq 1 30); do
-            if curl --silent --fail http://127.0.0.1:8899/healthz >/dev/null; then
+            if curl --silent --fail http://127.0.0.1:8899/readyz >/dev/null; then
               break
             fi
             sleep 1

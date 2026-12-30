@@ -118,4 +118,31 @@ class ServerSchemaTests(unittest.TestCase):
    server.PASSWORD=old_password
    server.AUTH_FAILURES.clear()
    server.AUTH_FAILURES.update(old_failures)
+
+class ReadinessTests(unittest.TestCase):
+ def setUp(self):
+  self.tmp=tempfile.TemporaryDirectory()
+  self.previous_data=server.DATA
+  self.previous_interval=server.INTERVAL
+  self.previous_scheduler=server.SCHEDULER_LAST_SUCCESS
+  server.DATA=Path(self.tmp.name)
+  server.INTERVAL=15
+  server.SCHEDULER_LAST_SUCCESS=1234567890
+ def tearDown(self):
+  server.DATA=self.previous_data
+  server.INTERVAL=self.previous_interval
+  server.SCHEDULER_LAST_SUCCESS=self.previous_scheduler
+  self.tmp.cleanup()
+ def test_readiness_reports_storage_and_scheduler_state(self):
+  result=server.readiness_status()
+  self.assertTrue(result["ready"])
+  self.assertTrue(result["storage_writable"])
+  self.assertTrue(result["scheduler_enabled"])
+  self.assertEqual(result["scheduler_last_success"],1234567890)
+ def test_readiness_fails_when_data_directory_is_missing(self):
+  server.DATA=Path(self.tmp.name)/"missing"
+  result=server.readiness_status()
+  self.assertFalse(result["ready"])
+  self.assertFalse(result["storage_writable"])
+
 if __name__=="__main__":unittest.main()

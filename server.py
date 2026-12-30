@@ -16,6 +16,7 @@ AUTH_FAILURE_LIMIT=5
 AUTH_FAILURE_WINDOW=60
 AUTH_FAILURE_MAX_CLIENTS=4096
 DATA_LOCK=threading.RLock()
+SCHEDULER_LAST_SUCCESS=None
 logging.basicConfig(level=os.getenv('LOG_LEVEL','INFO').upper(),format='%(asctime)s %(levelname)s %(name)s %(message)s')
 LOGGER=logging.getLogger('exposure_monitor')
 loader=importlib.machinery.SourceFileLoader("monitor_cli",str(ROOT/"exposure-monitor"))
@@ -149,7 +150,10 @@ class Handler(SimpleHTTPRequestHandler):
  def reply(self,status,obj):
   b=json.dumps(obj).encode();self.send_response(status);self.send_header("Content-Type","application/json");self.send_header("Cache-Control","no-store");self.send_header("X-Content-Type-Options","nosniff");self.send_header("Referrer-Policy","no-referrer");self.send_header("Content-Length",str(len(b)));self.end_headers();self.wfile.write(b)
  def do_GET(self):
-  if self.path=="/healthz":return self.reply(200,{"status":"ok"})
+  if self.path=="/healthz":
+   status=readiness_status();status["status"]="ok";return self.reply(200,status)
+  if self.path=="/readyz":
+   status=readiness_status();return self.reply(200 if status["ready"] else 503,status)
   if not self.auth():return
   if self.path=="/api/watchlist":return self.reply(200,read_list())
   if self.path in ("/api/history","/api/audit"):
@@ -195,7 +199,13 @@ class Handler(SimpleHTTPRequestHandler):
   return self.send_error(404)
  def log_message(self,format,*args):
   if len(args)>=5:LOGGER.info('http_request client=%s status=%s bytes=%s',self.client_address[0],args[3],args[4])
+def readiness_status():
+    """Return a minimal readiness snapshot without exposing secrets or paths."""
+    writable = DATA.is_dir() and os.access(DATA, os.W_OK)
+    return {"ready": writable, "storage_writable": writable, "scheduler_enabled": INTERVAL > 0, "scheduler_last_success": SCHEDULER_LAST_SUCCESS}
+
 def scheduler():
+ global SCHEDULER_LAST_SUCCESS
  while True:
   snapshot=read_list()
   updates={}
@@ -210,6 +220,7 @@ def scheduler():
     key=(t.get("type"),t.get("value"))
     if key in updates:current[i]=updates[key]
    if current:write_list(current)
+  SCHEDULER_LAST_SUCCESS=int(time.time())
   time.sleep(max(5,INTERVAL*60))
 def main():
  if not PASSWORD or len(PASSWORD)<16:raise SystemExit("Set EXPOSURE_PASSWORD to at least 16 characters before starting.")
