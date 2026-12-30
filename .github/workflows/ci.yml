@@ -33,7 +33,7 @@ jobs:
       - name: Validate operational shell scripts
         run: bash -n scripts/backup-data.sh scripts/restore-data.sh scripts/backup-caddy-data.sh scripts/restore-caddy-data.sh monitoring/uptime-check.sh
       - name: Compile Python modules
-        run: python -m py_compile exposure-monitor server.py scripts/backup_data.py scripts/restore_data.py scripts/verify_backup.py
+        run: python -m py_compile exposure-monitor server.py scripts/backup_data.py scripts/restore_data.py scripts/verify_backup.py scripts/verify_caddy_backup.py
   container:
     runs-on: ubuntu-latest
     needs: tests
