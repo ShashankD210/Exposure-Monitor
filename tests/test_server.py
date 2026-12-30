@@ -79,9 +79,12 @@ class ServerSchemaTests(unittest.TestCase):
   workers=[threading.Thread(target=server.write_list,args=([{"type":"domain","value":"host"+str(i)+".example","findings":[]}],)) for i in range(12)]
   for worker in workers:worker.start()
   for worker in workers:worker.join()
-  with (server.DATA/"watchlist.json").open() as f:
-   rows=json.load(f)
-  self.assertIsInstance(rows,list)
+  import sqlite3
+  database=server.DATA/"watchlist.sqlite3"
+  with sqlite3.connect(str(database)) as connection:
+   rows=connection.execute("SELECT payload FROM watchlist").fetchall()
+  self.assertEqual(len(rows),1)
+  self.assertIn('"value": "host',rows[0][0])
  def test_high_severity_alert_is_deduplicated_persistently(self):
   from unittest import mock
   from urllib.request import urlopen
