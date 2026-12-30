@@ -172,7 +172,7 @@
       <div id="watchlistItems"></div>
     </div>
 
-    <div class="source-toggle">
+    <div class="source-toggle" style="display:none">
       <h3>Data sources</h3>
       <div class="key-row">
         <strong style="color:var(--text)">Have I Been Pwned</strong> — breach &amp; paste disclosures, per-email and per-domain.
@@ -227,21 +227,8 @@ function loadApiBase(){
   }
 }
 
-function saveKeys(){
-  localStorage.setItem('hibp_key', document.getElementById('apiKey').value);
-  localStorage.setItem('shodan_key', document.getElementById('shodanKey').value);
-  localStorage.setItem('vt_key', document.getElementById('vtKey').value);
-}
-
-function loadKeys(){
-  const map = { apiKey: 'hibp_key', shodanKey: 'shodan_key', vtKey: 'vt_key' };
-  Object.entries(map).forEach(([id, key]) => {
-    const el = document.getElementById(id);
-    if(el && localStorage.getItem(key)){
-      el.value = localStorage.getItem(key);
-    }
-  });
-}
+function saveKeys(){ /* API keys are server-side only; never persist browser credentials. */ }
+function loadKeys(){ /* API keys are supplied to the authenticated backend via environment variables. */ }
 
 function hasHIBPKey(){ return document.getElementById('apiKey').value.trim().length > 0; }
 function hasShodanKey(){ return document.getElementById('shodanKey').value.trim().length > 0; }
