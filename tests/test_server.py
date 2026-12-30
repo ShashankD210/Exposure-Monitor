@@ -168,6 +168,7 @@ class ReadinessTests(unittest.TestCase):
   self.assertIn('exposure_monitor_alert_queue_entries{state="pending"} 1',metrics)
   self.assertIn('exposure_monitor_alert_queue_entries{state="dead"} 1',metrics)
   self.assertIn("exposure_monitor_ready 1",metrics)
+  self.assertGreater(len(metrics.splitlines()),10)
   self.assertNotIn("private.example",metrics)
   self.assertNotIn("secret.example",metrics)
 

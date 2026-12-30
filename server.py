@@ -361,7 +361,7 @@ def prometheus_metrics():
             "# TYPE exposure_monitor_scheduler_last_success_timestamp_seconds gauge",
             "exposure_monitor_scheduler_last_success_timestamp_seconds %d" % status["scheduler_last_success"],
         ])
-    return "\\n".join(lines) + "\\n"
+    return "\n".join(lines) + "\n"
 
 
 def scheduler():
