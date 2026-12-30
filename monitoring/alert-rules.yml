@@ -1,0 +1,38 @@
+groups:
+  - name: exposure-monitor
+    rules:
+      - alert: ExposureMonitorMetricsTargetDown
+        expr: up{job="exposure-monitor"} == 0
+        for: 2m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Exposure Monitor metrics endpoint is unreachable"
+          description: "Prometheus has failed to scrape Exposure Monitor for at least two minutes."
+
+      - alert: ExposureMonitorNotReady
+        expr: exposure_monitor_ready{job="exposure-monitor"} == 0
+        for: 1m
+        labels:
+          severity: critical
+        annotations:
+          summary: "Exposure Monitor storage is not ready"
+          description: "The application reports that its data directory is not writable."
+
+      - alert: ExposureMonitorSchedulerUnhealthy
+        expr: exposure_monitor_scheduler_enabled{job="exposure-monitor"} == 1 and exposure_monitor_scheduler_healthy{job="exposure-monitor"} == 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Exposure Monitor scan scheduler is unhealthy"
+          description: "Recurring scans are enabled but the scheduler heartbeat is stale."
+
+      - alert: ExposureMonitorDeadAlertDeliveries
+        expr: exposure_monitor_alert_queue_entries{job="exposure-monitor",state="dead"} > 0
+        for: 5m
+        labels:
+          severity: warning
+        annotations:
+          summary: "Exposure Monitor has dead alert deliveries"
+          description: "One or more alert deliveries exhausted their retry attempts and need investigation."

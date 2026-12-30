@@ -216,3 +216,7 @@ curl --fail --user "$EXPOSURE_USERNAME:$EXPOSURE_PASSWORD" http://127.0.0.1:8899
 ```
 
 A Prometheus server can scrape the endpoint with a dedicated read-only monitoring credential. Alert on `exposure_monitor_ready == 0`, `exposure_monitor_scheduler_healthy == 0` when recurring scans are enabled, and sustained non-zero `exposure_monitor_alert_queue_entries{state="dead"}`. Metrics are process-local and do not replace external uptime checks of `/healthz` and `/readyz`.
+
+### Prometheus scrape and alerting example
+
+A starter Prometheus configuration and alert rules are provided under `monitoring/`. Copy `monitoring/prometheus.yml.example` to your Prometheus configuration directory, update the target to an address reachable by Prometheus, and provide the same dashboard credentials through the Prometheus process environment. Start Prometheus with configuration environment expansion enabled (for example, `--config.expand-env`); do not commit credentials or put them in the YAML file. The scrape account should be dedicated and read-only where your deployment supports separate credentials. The sample rules alert when the metrics target is down, storage readiness fails, an enabled scheduler becomes unhealthy, or dead alert deliveries persist. Route notifications through your own Alertmanager receiver. Keep port 8899 private and allow access only from the monitoring network. This is a configuration template; it does not provision Prometheus, Alertmanager, credentials, or external notification delivery.
