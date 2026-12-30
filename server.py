@@ -200,9 +200,25 @@ class Handler(SimpleHTTPRequestHandler):
  def log_message(self,format,*args):
   if len(args)>=5:LOGGER.info('http_request client=%s status=%s bytes=%s',self.client_address[0],args[3],args[4])
 def readiness_status():
-    """Return a minimal readiness snapshot without exposing secrets or paths."""
+    """Return storage readiness and scheduler liveness without exposing paths."""
     writable = DATA.is_dir() and os.access(DATA, os.W_OK)
-    return {"ready": writable, "storage_writable": writable, "scheduler_enabled": INTERVAL > 0, "scheduler_last_success": SCHEDULER_LAST_SUCCESS}
+    scheduler_enabled = INTERVAL > 0
+    last_success = SCHEDULER_LAST_SUCCESS
+    age = None if last_success is None else max(0, int(time.time()) - last_success)
+    # Allow at least five minutes for a cycle, or twice the configured interval.
+    stale_after = max(300, INTERVAL * 120) if scheduler_enabled else None
+    scheduler_healthy = (not scheduler_enabled) or (
+        age is not None and age <= stale_after
+    )
+    return {
+        "ready": writable,
+        "storage_writable": writable,
+        "scheduler_enabled": scheduler_enabled,
+        "scheduler_healthy": scheduler_healthy,
+        "scheduler_last_success": last_success,
+        "scheduler_last_success_age_seconds": age,
+        "scheduler_stale_after_seconds": stale_after,
+    }
 
 def scheduler():
  global SCHEDULER_LAST_SUCCESS

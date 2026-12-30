@@ -144,5 +144,23 @@ class ReadinessTests(unittest.TestCase):
   result=server.readiness_status()
   self.assertFalse(result["ready"])
   self.assertFalse(result["storage_writable"])
+ def test_scheduler_health_detects_stale_heartbeat_without_failing_storage_readiness(self):
+  server.SCHEDULER_LAST_SUCCESS=1
+  result=server.readiness_status()
+  self.assertFalse(result["scheduler_healthy"])
+  self.assertTrue(result["ready"])
+  self.assertGreaterEqual(result["scheduler_last_success_age_seconds"],0)
+ def test_scheduler_health_accepts_recent_heartbeat(self):
+  server.SCHEDULER_LAST_SUCCESS=int(server.time.time())
+  result=server.readiness_status()
+  self.assertTrue(result["scheduler_healthy"])
+  self.assertEqual(result["scheduler_last_success_age_seconds"],0)
+ def test_scheduler_is_healthy_when_disabled(self):
+  server.INTERVAL=0
+  server.SCHEDULER_LAST_SUCCESS=None
+  result=server.readiness_status()
+  self.assertFalse(result["scheduler_enabled"])
+  self.assertTrue(result["scheduler_healthy"])
+  self.assertIsNone(result["scheduler_stale_after_seconds"])
 
 if __name__=="__main__":unittest.main()
