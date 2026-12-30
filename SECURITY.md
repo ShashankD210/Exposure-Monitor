@@ -27,3 +27,13 @@ for investigation before public disclosure.
 - Keep API keys out of source control and restrict access to the local
   configuration directory.
 - Only monitor assets and accounts you own or are authorized to assess.
+
+
+## Deployment security notes
+
+The authenticated dashboard uses HTTP Basic authentication. Basic authentication
+must be protected by HTTPS when accessed beyond loopback; terminate TLS at a
+trusted reverse proxy and restrict network access. Use a unique password of at
+least 16 characters. The Docker image runs as an unprivileged user and stores
+runtime data in a dedicated persistent volume. The unauthenticated health check
+returns only a static status and discloses no watchlist or configuration data.

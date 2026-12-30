@@ -18,7 +18,7 @@ services:
       SMTP_FROM: ${SMTP_FROM:-exposure-monitor@localhost}
       EXPOSURE_INTERVAL_MINUTES: ${EXPOSURE_INTERVAL_MINUTES:-0}
     volumes:
-      - exposure-data:/root/.config/exposure-monitor
+      - exposure-data:/data
     restart: unless-stopped
 volumes:
   exposure-data:
