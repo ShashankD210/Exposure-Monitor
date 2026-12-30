@@ -98,10 +98,6 @@ class AlertDeliveryRetryTests(unittest.TestCase):
         self.assertEqual(len(json.loads(path.read_text())), 1)
         self.assertEqual(path.stat().st_mode & 0o777, 0o600)
 
-
-if __name__ == "__main__":
-    unittest.main()
-
     def test_bounded_integer_environment_validation(self):
         with mock.patch.dict(os.environ, {"ALERT_RETRY_POLL_SECONDS": "45"}):
             self.assertEqual(server.bounded_int_env("ALERT_RETRY_POLL_SECONDS", 15, 1, 300), 45)
@@ -112,3 +108,6 @@ if __name__ == "__main__":
             with self.assertRaisesRegex(SystemExit, "between 1 and 300"):
                 server.bounded_int_env("ALERT_RETRY_POLL_SECONDS", 15, 1, 300)
 
+
+if __name__ == "__main__":
+    unittest.main()
