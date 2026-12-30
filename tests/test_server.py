@@ -35,6 +35,24 @@ class ServerSchemaTests(unittest.TestCase):
   self.assertEqual(result[0]["value"],"example.com")
   self.assertEqual(result[0]["status"],"pending")
 
+ def test_legacy_watchlist_is_imported_to_sqlite_and_preserved(self):
+  import json
+  legacy=server.DATA/"watchlist.json"
+  legacy.write_text(json.dumps([{"type":"domain","value":"legacy.example","findings":[]}]))
+  self.assertEqual(server.read_list()[0]["value"],"legacy.example")
+  self.assertTrue((server.DATA/"watchlist.sqlite3").is_file())
+  self.assertIn("legacy.example",legacy.read_text())
+  server.write_list([{"type":"domain","value":"new.example","findings":[]}])
+  self.assertEqual(server.read_list()[0]["value"],"new.example")
+  self.assertIn("legacy.example",legacy.read_text())
+
+ def test_corrupt_legacy_json_blocks_migration_without_modification(self):
+  legacy=server.DATA/"watchlist.json"
+  legacy.write_text("{broken")
+  with self.assertRaises(server.WatchlistStorageError):
+   server.read_list()
+  self.assertEqual(legacy.read_text(),"{broken")
+
  def test_corrupt_watchlist_fails_closed_without_overwriting_source(self):
   path=server.DATA/"watchlist.json"
   path.write_text("{not valid json")

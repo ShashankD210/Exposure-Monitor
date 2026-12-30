@@ -25,6 +25,7 @@ Config and watchlist are stored in ~/.config/exposure-monitor/
 
 import argparse
 import json
+import watchlist_store
 import ipaddress
 import os
 import re
@@ -85,10 +86,10 @@ def load_config():
     return load_json(CONFIG_FILE, {"hibp_key": "", "shodan_key": "", "vt_key": ""})
 
 def load_watchlist():
-    return load_json(WATCHLIST_FILE, [])
+    return watchlist_store.load_watchlist(WATCHLIST_FILE)
 
 def save_watchlist(items):
-    save_json(WATCHLIST_FILE, items)
+    watchlist_store.save_watchlist(WATCHLIST_FILE, items)
 
 
 # ------------------------------------------------------------- http calls --

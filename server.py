@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from http.server import ThreadingHTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 import importlib.machinery, importlib.util
+import watchlist_store
 ROOT=Path(__file__).resolve().parent
 DATA=Path(os.environ.get("EXPOSURE_DATA_DIR",str(Path.home()/".config/exposure-monitor")))
 USER=os.environ.get("EXPOSURE_USERNAME","admin"); PASSWORD=os.environ.get("EXPOSURE_PASSWORD","")
@@ -45,35 +46,19 @@ class WatchlistStorageError(RuntimeError):
 
 def read_list():
     with DATA_LOCK:
-        path = DATA / "watchlist.json"
         try:
-            raw = path.read_text(encoding="utf-8")
-        except FileNotFoundError:
-            return []
-        except OSError as exc:
-            raise WatchlistStorageError("watchlist storage cannot be read") from exc
-        try:
-            rows = json.loads(raw)
-        except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-            raise WatchlistStorageError("watchlist JSON is corrupt; restore a known-good backup before writing") from exc
-        if not isinstance(rows, list) or any(not isinstance(item, dict) for item in rows):
-            raise WatchlistStorageError("watchlist data has an invalid structure; restore a known-good backup before writing")
+            rows = watchlist_store.load_watchlist(DATA / "watchlist.json")
+        except watchlist_store.WatchlistStorageError as exc:
+            raise WatchlistStorageError(str(exc)) from exc
         return [dashboard_target(item) for item in rows]
 
 def write_list(items):
     with DATA_LOCK:
-        DATA.mkdir(parents=True, exist_ok=True)
-        # Never replace an existing damaged watchlist with a new/partial list.
-        if (DATA / "watchlist.json").exists():
-            read_list()
-        stored = [storage_target(x) for x in items]
-        p = DATA / "watchlist.json.tmp"
-        with p.open("w") as f:
-            f.write(json.dumps(stored, indent=2))
-            f.flush()
-            os.fsync(f.fileno())
-        os.chmod(p, 0o600)
-        p.replace(DATA / "watchlist.json")
+        try:
+            watchlist_store.save_watchlist(DATA / "watchlist.json", [storage_target(x) for x in items])
+        except watchlist_store.WatchlistStorageError as exc:
+            raise WatchlistStorageError(str(exc)) from exc
+
 def append(name,obj):
  with DATA_LOCK:
   DATA.mkdir(parents=True,exist_ok=True);p=DATA/name
